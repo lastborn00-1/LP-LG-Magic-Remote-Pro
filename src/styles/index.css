@@ -1,0 +1,217 @@
+@import "tailwindcss";
+
+:root {
+  color-scheme: dark;
+
+  --bg-canvas: #090a0c;
+  --bg-elevated: #111317;
+  --bg-chassis-top: #1a1d23;
+  --bg-chassis-bot: #0e1013;
+  --bg-surface: #16181d;
+  --bg-key: #20232a;
+  --bg-key-hover: #272b33;
+  --bg-key-active: #15171c;
+
+  --border-subtle: rgba(255, 255, 255, 0.075);
+  --border-strong: rgba(255, 255, 255, 0.14);
+  --specular-top: rgba(255, 255, 255, 0.11);
+
+  --text-primary: #f3f4f6;
+  --text-secondary: #a1a7b3;
+  --text-muted: #6f7683;
+
+  --accent: #e1263b;
+  --accent-soft: rgba(225, 38, 59, 0.16);
+  --accent-ring: rgba(225, 38, 59, 0.45);
+  --status-ok: #22c55e;
+  --status-warn: #f59e0b;
+  --status-err: #ef4444;
+}
+
+:root[data-theme="graphite"] {
+  --bg-canvas: #101216;
+  --bg-elevated: #171a20;
+  --bg-chassis-top: #232730;
+  --bg-chassis-bot: #15181e;
+  --bg-surface: #1d2129;
+  --bg-key: #282d37;
+  --bg-key-hover: #303642;
+  --bg-key-active: #1c2028;
+}
+
+:root[data-accent="ice"] {
+  --accent: #38bdf8;
+  --accent-soft: rgba(56, 189, 248, 0.16);
+  --accent-ring: rgba(56, 189, 248, 0.45);
+}
+
+:root[data-accent="amber"] {
+  --accent: #e5a93b;
+  --accent-soft: rgba(229, 169, 59, 0.16);
+  --accent-ring: rgba(229, 169, 59, 0.45);
+}
+
+* {
+  box-sizing: border-box;
+  -webkit-tap-highlight-color: transparent;
+}
+
+html,
+body,
+#root {
+  min-height: 100dvh;
+  margin: 0;
+  background: radial-gradient(circle at 50% 0%, #15181e 0%, var(--bg-canvas) 62%);
+  color: var(--text-primary);
+  font-family: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  overflow-x: clip;
+  overscroll-behavior-y: contain;
+}
+
+/* Native <dialog> modal scroll containment per Modern Web Guidance */
+dialog:modal {
+  overscroll-behavior: contain;
+  background: transparent;
+  padding: 0;
+  border: 0;
+  max-width: min(94vw, 440px);
+  width: 100%;
+  margin: auto;
+  color: var(--text-primary);
+}
+
+dialog::backdrop {
+  overflow: hidden;
+  overscroll-behavior: contain;
+  background: rgba(3, 4, 6, 0.78);
+  backdrop-filter: blur(8px);
+}
+
+/* Tactile remote hardware chassis */
+.remote-chassis {
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.045) 0%, transparent 14%),
+    linear-gradient(180deg, var(--bg-chassis-top) 0%, var(--bg-chassis-bot) 100%);
+  border: 1px solid var(--border-subtle);
+  box-shadow:
+    inset 0 1px 0 var(--specular-top),
+    inset 0 -1px 0 rgba(0, 0, 0, 0.6),
+    0 24px 60px rgba(0, 0, 0, 0.62);
+}
+
+/* Physical domed keycap */
+.hw-key {
+  background: linear-gradient(180deg, #282c35 0%, var(--bg-key) 100%);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.1),
+    0 2px 4px rgba(0, 0, 0, 0.48),
+    0 1px 1px rgba(0, 0, 0, 0.35);
+  color: var(--text-primary);
+  transition: transform 90ms ease, background 120ms ease, box-shadow 90ms ease, border-color 120ms ease;
+  user-select: none;
+  touch-action: manipulation;
+  cursor: pointer;
+}
+
+.hw-key:hover {
+  background: linear-gradient(180deg, #2f343f 0%, var(--bg-key-hover) 100%);
+  border-color: var(--border-strong);
+}
+
+.hw-key:active {
+  transform: translateY(1px) scale(0.975);
+  background: var(--bg-key-active);
+  box-shadow:
+    inset 0 2px 5px rgba(0, 0, 0, 0.7),
+    0 0 0 rgba(0, 0, 0, 0);
+}
+
+.hw-key:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.hw-key-power {
+  background: linear-gradient(180deg, #c92638 0%, #8f1826 100%);
+  border-color: rgba(255, 120, 130, 0.3);
+  color: #fff;
+}
+
+.hw-key-power:hover {
+  background: linear-gradient(180deg, #de2b3f 0%, #a51d2d 100%);
+}
+
+.hw-rocker {
+  background: linear-gradient(180deg, #242830 0%, #171a20 100%);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.09),
+    0 3px 8px rgba(0, 0, 0, 0.52);
+}
+
+.hw-wheel-ring {
+  background:
+    radial-gradient(circle at 50% 30%, #2a2f39 0%, #191c22 65%, #121418 100%);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  box-shadow:
+    inset 0 2px 6px rgba(255, 255, 255, 0.06),
+    inset 0 -8px 18px rgba(0, 0, 0, 0.65),
+    0 12px 26px rgba(0, 0, 0, 0.6);
+}
+
+.hw-wheel-core {
+  background: linear-gradient(180deg, #323845 0%, #1c1f26 100%);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  box-shadow:
+    inset 0 1px 1px rgba(255, 255, 255, 0.22),
+    0 6px 14px rgba(0, 0, 0, 0.62);
+}
+
+.hw-wheel-core:active {
+  transform: scale(0.95);
+  box-shadow: inset 0 3px 8px rgba(0, 0, 0, 0.78);
+}
+
+.surface-panel {
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-subtle);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.04);
+}
+
+.mode-tab {
+  position: relative;
+  color: var(--text-secondary);
+  transition: color 140ms ease;
+}
+
+.mode-tab[aria-selected="true"] {
+  color: var(--text-primary);
+}
+
+.mode-tab[aria-selected="true"]::after {
+  content: "";
+  position: absolute;
+  inset: auto 12% 0;
+  border-block-end: 2px solid var(--accent);
+}
+
+.safe-pb {
+  padding-bottom: max(0.75rem, env(safe-area-inset-bottom));
+}
+
+.safe-pt {
+  padding-top: max(0.6rem, env(safe-area-inset-top));
+}
+
+.tabular {
+  font-variant-numeric: tabular-nums;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .hw-key,
+  .hw-wheel-core,
+  .mode-tab {
+    transition: none;
+  }
+}

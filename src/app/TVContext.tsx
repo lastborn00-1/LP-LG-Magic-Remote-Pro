@@ -1,0 +1,492 @@
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
+import { useWakeLock } from '../hooks/useWakeLock'
+import { feedbackService } from '../services/feedback/FeedbackService'
+import { tvStorageService } from '../services/storage/TVStorageService'
+import { webosManager } from '../services/webos/WebOSConnectionManager'
+import { webosDiscoveryService } from '../services/webos/WebOSDiscoveryService'
+import type {
+  AppSettings,
+  ConnectionProtocol,
+  SavedTV,
+  TVApp,
+  TVChannel,
+  TVInput,
+  TVMacro,
+  TVStatusSnapshot,
+  WebOSButtonName,
+} from '../types/webos'
+import { diagnosticLogger } from '../utils/logger'
+
+interface TVContextValue {
+  status: TVStatusSnapshot
+  savedTVs: SavedTV[]
+  settings: AppSettings
+  installedApps: TVApp[]
+  externalInputs: TVInput[]
+  channels: TVChannel[]
+  appsLoading: boolean
+  toastMessage: string | null
+  pairingModalOpen: boolean
+  addTVModalOpen: boolean
+  voiceModalOpen: boolean
+  sleepRemainingSec: number | null
+  keyboardHistory: string[]
+  setPairingModalOpen: (open: boolean) => void
+  setAddTVModalOpen: (open: boolean) => void
+  setVoiceModalOpen: (open: boolean) => void
+  showBanner: (message: string) => void
+  connectToTV: (tv: SavedTV) => Promise<void>
+  addAndConnectTV: (input: {
+    name?: string
+    host: string
+    protocol: ConnectionProtocol
+    port?: number
+  }) => Promise<SavedTV>
+  disconnectTV: () => void
+  forgetTV: (tvId: string) => void
+  updateTVVolumeCap: (tvId: string, volumeCap: number | undefined) => void
+  updateSettings: (updater: (prev: AppSettings) => AppSettings) => void
+  sendButton: (button: WebOSButtonName) => void
+  sendAction: (label: string, fn: () => Promise<void>, strength?: 'light' | 'medium' | 'heavy') => void
+  volumeUpSafe: () => void
+  volumeDownSafe: () => void
+  setVolumeSafe: (volume: number) => void
+  toggleMuteSafe: () => void
+  refreshCatalog: () => Promise<void>
+  launchShortcut: (slotId: 'netflix' | 'prime' | 'movies') => void
+  togglePinApp: (app: { id: string; title: string }) => void
+  runMacro: (macro: TVMacro) => void
+  saveMacro: (macro: TVMacro) => void
+  deleteMacro: (macroId: string) => void
+  setSleepTimer: (minutes: number | null) => void
+  recordKeyboardText: (text: string) => void
+  clearKeyboardHistory: () => void
+  reloadFromStorage: () => void
+}
+
+const TVContext = createContext<TVContextValue | null>(null)
+
+export function TVProvider({ children }: { children: React.ReactNode }) {
+  const [status, setStatus] = useState<TVStatusSnapshot>(() => webosManager.getSnapshot())
+  const [savedTVs, setSavedTVs] = useState<SavedTV[]>(() => tvStorageService.getSavedTVs())
+  const [settings, setSettings] = useState<AppSettings>(() => tvStorageService.getSettings())
+  const [installedApps, setInstalledApps] = useState<TVApp[]>([])
+  const [externalInputs, setExternalInputs] = useState<TVInput[]>([])
+  const [channels, setChannels] = useState<TVChannel[]>([])
+  const [appsLoading, setAppsLoading] = useState(false)
+  const [toastMessage, setToastMessage] = useState<string | null>(null)
+  const [pairingModalOpen, setPairingModalOpen] = useState(false)
+  const [addTVModalOpen, setAddTVModalOpen] = useState(false)
+  const [voiceModalOpen, setVoiceModalOpen] = useState(false)
+  const [sleepRemainingSec, setSleepRemainingSec] = useState<number | null>(null)
+  const [keyboardHistory, setKeyboardHistory] = useState<string[]>(() =>
+    tvStorageService.getKeyboardHistory(),
+  )
+  const pendingSharedUrlRef = useRef<string | null>(null)
+
+  useWakeLock(settings.keepScreenAwake)
+
+  const showBanner = useCallback((message: string) => {
+    setToastMessage(message)
+  }, [])
+
+  // Detect Web Share Target URL parameter on launch
+  useEffect(() => {
+    if (typeof window === 'undefined') return
+    const params = new URLSearchParams(window.location.search)
+    const shared = params.get('url') || params.get('text')
+    if (shared && /^https?:\/\//i.test(shared.trim())) {
+      pendingSharedUrlRef.current = shared.trim()
+      showBanner('Shared link ready — connect to TV to open in TV Browser')
+    }
+  }, [showBanner])
+
+  // Instant reconnect / ping on phone unlock or tab refocus
+  useEffect(() => {
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        void webosManager.handleVisibilityResume()
+      }
+    }
+    document.addEventListener('visibilitychange', onVisibility)
+    return () => document.removeEventListener('visibilitychange', onVisibility)
+  }, [])
+
+  // Sleep timer countdown
+  useEffect(() => {
+    if (sleepRemainingSec === null) return
+    if (sleepRemainingSec <= 0) {
+      setSleepRemainingSec(null)
+      if (webosManager.socket.isOpen) {
+        void webosManager.commands.turnOff().catch(() => undefined)
+        showBanner('Sleep timer triggered — TV turning off')
+      }
+      return
+    }
+    const timer = setTimeout(() => {
+      setSleepRemainingSec((prev) => (prev === null ? null : prev - 1))
+    }, 1000)
+    return () => clearTimeout(timer)
+  }, [sleepRemainingSec, showBanner])
+
+  useEffect(() => {
+    if (!toastMessage) return
+    const timer = setTimeout(() => setToastMessage(null), 2800)
+    return () => clearTimeout(timer)
+  }, [toastMessage])
+
+  useEffect(() => {
+    feedbackService.configure({ haptics: settings.haptics, buttonSound: settings.buttonSound })
+    document.documentElement.dataset.accent = settings.accent
+    document.documentElement.dataset.theme = settings.theme
+  }, [settings])
+
+  useEffect(() => {
+    return webosManager.subscribe((next) => {
+      setStatus(next)
+      if (next.connectionState === 'awaiting_pairing') {
+        setPairingModalOpen(true)
+      }
+      if (next.connectionState === 'connected') {
+        setPairingModalOpen(false)
+        setSavedTVs(tvStorageService.getSavedTVs())
+        if (pendingSharedUrlRef.current) {
+          const sharedUrl = pendingSharedUrlRef.current
+          pendingSharedUrlRef.current = null
+          void webosManager.apps.openUrl(sharedUrl).then(
+            () => showBanner('Opened shared link on TV Browser'),
+            () => undefined,
+          )
+        }
+      }
+    })
+  }, [showBanner])
+
+  const refreshCatalog = useCallback(async () => {
+    if (!webosManager.socket.isOpen) return
+    setAppsLoading(true)
+    try {
+      const [appsRes, inputsRes, chRes] = await Promise.allSettled([
+        webosManager.apps.listLaunchPoints(),
+        webosManager.apps.getExternalInputs(),
+        webosManager.apps.getChannelList(),
+      ])
+      if (appsRes.status === 'fulfilled') setInstalledApps(appsRes.value)
+      if (inputsRes.status === 'fulfilled') setExternalInputs(inputsRes.value)
+      if (chRes.status === 'fulfilled') setChannels(chRes.value)
+    } finally {
+      setAppsLoading(false)
+    }
+  }, [])
+
+  useEffect(() => {
+    if (status.connectionState === 'connected') {
+      void refreshCatalog()
+    } else if (status.connectionState === 'disconnected') {
+      setInstalledApps([])
+      setExternalInputs([])
+      setChannels([])
+    }
+  }, [status.connectionState, refreshCatalog])
+
+  const connectToTV = useCallback(
+    async (tv: SavedTV) => {
+      try {
+        await webosManager.connect(tv)
+        setSavedTVs(tvStorageService.getSavedTVs())
+        showBanner(`Connected to ${tv.deviceInfo?.modelName ?? tv.name}`)
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err)
+        showBanner(msg)
+        throw err
+      }
+    },
+    [showBanner],
+  )
+
+  const addAndConnectTV = useCallback(
+    async (input: { name?: string; host: string; protocol: ConnectionProtocol; port?: number }) => {
+      const resolvedPort = input.port ?? (input.protocol === 'wss' ? 3001 : 3000)
+      const existing = savedTVs.find(
+        (tv) => tv.host === input.host.trim() && tv.port === resolvedPort,
+      )
+      const tv = existing ?? webosDiscoveryService.createTVEntry({ ...input, port: resolvedPort })
+      if (!existing) {
+        setSavedTVs(tvStorageService.saveTV(tv))
+      }
+      setAddTVModalOpen(false)
+      await connectToTV(tv)
+      return tv
+    },
+    [connectToTV, savedTVs],
+  )
+
+  const disconnectTV = useCallback(() => {
+    webosManager.disconnect()
+    showBanner('Disconnected from TV')
+  }, [showBanner])
+
+  const forgetTV = useCallback(
+    (tvId: string) => {
+      if (status.activeTV?.id === tvId) {
+        webosManager.disconnect()
+      }
+      setSavedTVs(tvStorageService.removeTV(tvId))
+      showBanner('Saved TV removed')
+    },
+    [showBanner, status.activeTV?.id],
+  )
+
+  const updateTVVolumeCap = useCallback((tvId: string, volumeCap: number | undefined) => {
+    const existing = tvStorageService.getSavedTVs().find((t) => t.id === tvId)
+    if (!existing) return
+    const updated = { ...existing, volumeCap }
+    setSavedTVs(tvStorageService.saveTV(updated))
+  }, [])
+
+  const updateSettings = useCallback((updater: (prev: AppSettings) => AppSettings) => {
+    setSettings((prev) => {
+      const next = updater(prev)
+      tvStorageService.saveSettings(next)
+      return next
+    })
+  }, [])
+
+  const sendAction = useCallback(
+    (label: string, fn: () => Promise<void>, strength: 'light' | 'medium' | 'heavy' = 'light') => {
+      feedbackService.tap(strength)
+      if (status.connectionState !== 'connected') {
+        showBanner('Connect to your LG TV first')
+        setAddTVModalOpen(true)
+        return
+      }
+      fn().catch((err) => {
+        const msg = err instanceof Error ? err.message : String(err)
+        diagnosticLogger.log('error', 'CMD', `${label} failed: ${msg}`)
+        showBanner(`${label}: ${msg}`)
+      })
+    },
+    [showBanner, status.connectionState],
+  )
+
+  const sendButton = useCallback(
+    (button: WebOSButtonName) => {
+      sendAction(button, () => webosManager.commands.sendButton(button))
+    },
+    [sendAction],
+  )
+
+  const volumeUpSafe = useCallback(() => {
+    const activeCap = savedTVs.find((t) => t.id === status.activeTV?.id)?.volumeCap
+    sendAction('Volume Up', () => webosManager.commands.volumeUp(status.volume?.volume, activeCap))
+  }, [savedTVs, sendAction, status.activeTV?.id, status.volume?.volume])
+
+  const volumeDownSafe = useCallback(() => {
+    sendAction('Volume Down', () => webosManager.commands.volumeDown())
+  }, [sendAction])
+
+  const setVolumeSafe = useCallback(
+    (volume: number) => {
+      const activeCap = savedTVs.find((t) => t.id === status.activeTV?.id)?.volumeCap
+      sendAction(`Set Volume ${volume}`, () => webosManager.commands.setVolume(volume, activeCap))
+    },
+    [savedTVs, sendAction, status.activeTV?.id],
+  )
+
+  const toggleMuteSafe = useCallback(() => {
+    const nextMuted = !(status.volume?.muted ?? false)
+    sendAction(
+      nextMuted ? 'Mute' : 'Unmute',
+      () => webosManager.commands.setMute(nextMuted),
+      'medium',
+    )
+  }, [sendAction, status.volume?.muted])
+
+  const launchShortcut = useCallback(
+    (slotId: 'netflix' | 'prime' | 'movies') => {
+      const slot = settings.shortcuts.find((s) => s.slotId === slotId)
+      if (!slot) return
+      const resolvedId = webosManager.apps.resolveShortcutAppId(slot, installedApps)
+      sendAction(`Launch ${slot.label}`, () => webosManager.apps.launchApp(resolvedId), 'medium')
+    },
+    [installedApps, sendAction, settings.shortcuts],
+  )
+
+  const togglePinApp = useCallback(
+    (app: { id: string; title: string }) => {
+      updateSettings((prev) => {
+        const exists = prev.pinnedApps.some((p) => p.id === app.id)
+        return {
+          ...prev,
+          pinnedApps: exists
+            ? prev.pinnedApps.filter((p) => p.id !== app.id)
+            : [...prev.pinnedApps, app].slice(0, 8),
+        }
+      })
+    },
+    [updateSettings],
+  )
+
+  const runMacro = useCallback(
+    (macro: TVMacro) => {
+      sendAction(
+        `Scene: ${macro.name}`,
+        async () => {
+          await webosManager.runMacro(macro)
+          showBanner(`Executed "${macro.name}"`)
+        },
+        'medium',
+      )
+    },
+    [sendAction, showBanner],
+  )
+
+  const saveMacro = useCallback(
+    (macro: TVMacro) => {
+      updateSettings((prev) => {
+        const idx = prev.macros.findIndex((m) => m.id === macro.id)
+        return {
+          ...prev,
+          macros:
+            idx >= 0 ? prev.macros.map((m, i) => (i === idx ? macro : m)) : [...prev.macros, macro],
+        }
+      })
+      showBanner(`Saved scene "${macro.name}"`)
+    },
+    [showBanner, updateSettings],
+  )
+
+  const deleteMacro = useCallback(
+    (macroId: string) => {
+      updateSettings((prev) => ({
+        ...prev,
+        macros: prev.macros.filter((m) => m.id !== macroId),
+      }))
+      showBanner('Scene removed')
+    },
+    [showBanner, updateSettings],
+  )
+
+  const setSleepTimer = useCallback(
+    (minutes: number | null) => {
+      if (!minutes) {
+        setSleepRemainingSec(null)
+        showBanner('Sleep timer canceled')
+        return
+      }
+      setSleepRemainingSec(minutes * 60)
+      showBanner(`Sleep timer set for ${minutes} min`)
+    },
+    [showBanner],
+  )
+
+  const recordKeyboardText = useCallback(
+    (text: string) => {
+      if (!settings.keyboardHistoryEnabled || !text.trim()) return
+      setKeyboardHistory(tvStorageService.addKeyboardHistory(text))
+    },
+    [settings.keyboardHistoryEnabled],
+  )
+
+  const clearKeyboardHistory = useCallback(() => {
+    tvStorageService.clearKeyboardHistory()
+    setKeyboardHistory([])
+    showBanner('Keyboard history cleared')
+  }, [showBanner])
+
+  const reloadFromStorage = useCallback(() => {
+    setSavedTVs(tvStorageService.getSavedTVs())
+    setSettings(tvStorageService.getSettings())
+    setKeyboardHistory(tvStorageService.getKeyboardHistory())
+  }, [])
+
+  const value = useMemo<TVContextValue>(
+    () => ({
+      status,
+      savedTVs,
+      settings,
+      installedApps,
+      externalInputs,
+      channels,
+      appsLoading,
+      toastMessage,
+      pairingModalOpen,
+      addTVModalOpen,
+      voiceModalOpen,
+      sleepRemainingSec,
+      keyboardHistory,
+      setPairingModalOpen,
+      setAddTVModalOpen,
+      setVoiceModalOpen,
+      showBanner,
+      connectToTV,
+      addAndConnectTV,
+      disconnectTV,
+      forgetTV,
+      updateTVVolumeCap,
+      updateSettings,
+      sendButton,
+      sendAction,
+      volumeUpSafe,
+      volumeDownSafe,
+      setVolumeSafe,
+      toggleMuteSafe,
+      refreshCatalog,
+      launchShortcut,
+      togglePinApp,
+      runMacro,
+      saveMacro,
+      deleteMacro,
+      setSleepTimer,
+      recordKeyboardText,
+      clearKeyboardHistory,
+      reloadFromStorage,
+    }),
+    [
+      status,
+      savedTVs,
+      settings,
+      installedApps,
+      externalInputs,
+      channels,
+      appsLoading,
+      toastMessage,
+      pairingModalOpen,
+      addTVModalOpen,
+      voiceModalOpen,
+      sleepRemainingSec,
+      keyboardHistory,
+      showBanner,
+      connectToTV,
+      addAndConnectTV,
+      disconnectTV,
+      forgetTV,
+      updateTVVolumeCap,
+      updateSettings,
+      sendButton,
+      sendAction,
+      volumeUpSafe,
+      volumeDownSafe,
+      setVolumeSafe,
+      toggleMuteSafe,
+      refreshCatalog,
+      launchShortcut,
+      togglePinApp,
+      runMacro,
+      saveMacro,
+      deleteMacro,
+      setSleepTimer,
+      recordKeyboardText,
+      clearKeyboardHistory,
+      reloadFromStorage,
+    ],
+  )
+
+  return <TVContext.Provider value={value}>{children}</TVContext.Provider>
+}
+
+export function useTV() {
+  const ctx = useContext(TVContext)
+  if (!ctx) throw new Error('useTV must be used inside TVProvider')
+  return ctx
+}
