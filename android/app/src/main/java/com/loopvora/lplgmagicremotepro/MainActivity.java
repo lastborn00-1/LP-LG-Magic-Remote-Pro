@@ -23,6 +23,18 @@ public class MainActivity extends BridgeActivity {
     }
 
     @Override
+    public void onResume() {
+        super.onResume();
+        NativeWebOSPlugin.dispatchAppLifecycle("resume");
+    }
+
+    @Override
+    public void onPause() {
+        NativeWebOSPlugin.dispatchAppLifecycle("pause");
+        super.onPause();
+    }
+
+    @Override
     public boolean dispatchKeyEvent(KeyEvent event) {
         if (NativeWebOSPlugin.hardwareVolumeKeysEnabled && NativeWebOSPlugin.hasActiveBridge()) {
             int code = event.getKeyCode();

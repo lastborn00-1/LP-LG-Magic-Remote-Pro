@@ -5,6 +5,7 @@ import {
   isNativeApp,
   nativeSendWakeOnLan,
   nativeSetHardwareVolumeKeys,
+  nativeSubscribeAppLifecycle,
   nativeSubscribeHardwareKey,
   nativeSubscribeRemoteAction,
   nativeUpdateNotificationRemote,
@@ -53,6 +54,7 @@ interface TVContextValue {
   disconnectTV: () => void
   forgetTV: (tvId: string) => void
   updateTVVolumeCap: (tvId: string, volumeCap: number | undefined) => void
+  updateTVMac: (tvId: string, mac: string) => void
   updateSettings: (updater: (prev: AppSettings) => AppSettings) => void
   sendButton: (button: WebOSButtonName) => void
   sendAction: (label: string, fn: () => Promise<void>, strength?: 'light' | 'medium' | 'heavy') => void
@@ -131,15 +133,41 @@ export function TVProvider({ children }: { children: React.ReactNode }) {
     }
   }, [showBanner])
 
-  // Instant reconnect / ping on phone unlock or tab refocus
+  // Instant reconnect / ping on Android resume, phone unlock, tab refocus, or Wi-Fi restore
   useEffect(() => {
     const onVisibility = () => {
-      if (document.visibilityState === 'visible') {
-        void webosManager.handleVisibilityResume()
-      }
+      webosManager.setBackgrounded(document.visibilityState !== 'visible')
+    }
+    const onFocus = () => {
+      void webosManager.handleVisibilityResume()
+    }
+    const onOnline = () => {
+      void webosManager.handleVisibilityResume()
     }
     document.addEventListener('visibilitychange', onVisibility)
-    return () => document.removeEventListener('visibilitychange', onVisibility)
+    window.addEventListener('focus', onFocus)
+    window.addEventListener('pageshow', onFocus)
+    window.addEventListener('online', onOnline)
+
+    let unsubNative: (() => void) | undefined
+    let mounted = true
+    if (isNativeApp()) {
+      void nativeSubscribeAppLifecycle((state) => {
+        webosManager.setBackgrounded(state === 'pause')
+      }).then((fn) => {
+        if (mounted) unsubNative = fn
+        else fn()
+      })
+    }
+
+    return () => {
+      mounted = false
+      document.removeEventListener('visibilitychange', onVisibility)
+      window.removeEventListener('focus', onFocus)
+      window.removeEventListener('pageshow', onFocus)
+      window.removeEventListener('online', onOnline)
+      unsubNative?.()
+    }
   }, [])
 
   // Sleep timer countdown
@@ -190,14 +218,18 @@ export function TVProvider({ children }: { children: React.ReactNode }) {
       (preferredId ? saved.find((t) => t.id === preferredId && t.clientKey) : undefined) ??
       saved.find((t) => t.clientKey)
     if (target) {
-      void webosManager.connect(target).catch(() => undefined)
+      void webosManager.connect(target, { silent: true }).catch(() => undefined)
     }
   }, [settings.autoConnectOnLaunch])
 
   // Sync Android lock-screen / notification mini-remote and widget state
   useEffect(() => {
     if (!isNativeApp()) return
-    const tv = savedTVs.find((t) => t.id === status.activeTV?.id) ?? status.activeTV
+    const tv =
+      savedTVs.find((t) => t.id === status.activeTV?.id) ??
+      status.activeTV ??
+      savedTVs.find((t) => t.clientKey) ??
+      savedTVs[0]
     void nativeUpdateNotificationRemote({
       enabled: settings.notificationRemote && Boolean(tv),
       tvName: tv?.deviceInfo?.modelName || tv?.name || 'LG TV',
@@ -312,6 +344,31 @@ export function TVProvider({ children }: { children: React.ReactNode }) {
     setSavedTVs(tvStorageService.saveTV(updated))
   }, [])
 
+  const updateTVMac = useCallback(
+    (tvId: string, mac: string) => {
+      const cleaned = mac.replace(/[^a-fA-F0-9]/g, '').toUpperCase()
+      const existing = tvStorageService.getSavedTVs().find((t) => t.id === tvId)
+      if (!existing) return
+      const formatted =
+        cleaned.length === 12 ? (cleaned.match(/.{2}/g)?.join(':') ?? mac.trim()) : undefined
+      const updated: SavedTV = {
+        ...existing,
+        deviceInfo: {
+          ...(existing.deviceInfo ?? {}),
+          wifiMac: formatted,
+        },
+      }
+      setSavedTVs(tvStorageService.saveTV(updated))
+      if (status.activeTV?.id === tvId) {
+        setStatus((prev) =>
+          prev.activeTV ? { ...prev, activeTV: { ...prev.activeTV, deviceInfo: updated.deviceInfo } } : prev,
+        )
+      }
+      showBanner(formatted ? `Saved TV MAC: ${formatted}` : 'Cleared manual TV MAC')
+    },
+    [showBanner, status.activeTV?.id],
+  )
+
   const updateSettings = useCallback((updater: (prev: AppSettings) => AppSettings) => {
     setSettings((prev) => {
       const next = updater(prev)
@@ -324,6 +381,19 @@ export function TVProvider({ children }: { children: React.ReactNode }) {
     (label: string, fn: () => Promise<void>, strength: 'light' | 'medium' | 'heavy' = 'light') => {
       feedbackService.tap(strength)
       if (status.connectionState !== 'connected') {
+        const pairedTarget = webosManager.getAutoReconnectTarget()
+        if (pairedTarget && status.connectionState !== 'awaiting_pairing') {
+          showBanner('Reconnecting to TV…')
+          void webosManager
+            .ensureConnected(5500)
+            .then(() => fn())
+            .catch((err) => {
+              const msg = err instanceof Error ? err.message : String(err)
+              diagnosticLogger.log('error', 'CMD', `${label} failed after reconnect: ${msg}`)
+              showBanner(msg)
+            })
+          return
+        }
         showBanner('Connect to your LG TV first')
         setAddTVModalOpen(true)
         return
@@ -562,6 +632,7 @@ export function TVProvider({ children }: { children: React.ReactNode }) {
       disconnectTV,
       forgetTV,
       updateTVVolumeCap,
+      updateTVMac,
       updateSettings,
       sendButton,
       sendAction,
@@ -600,6 +671,7 @@ export function TVProvider({ children }: { children: React.ReactNode }) {
       disconnectTV,
       forgetTV,
       updateTVVolumeCap,
+      updateTVMac,
       updateSettings,
       sendButton,
       sendAction,

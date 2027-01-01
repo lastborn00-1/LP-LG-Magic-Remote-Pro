@@ -2,6 +2,10 @@ package com.loopvora.lplgmagicremotepro;
 
 import android.content.Context;
 import android.content.SharedPreferences;
+import android.net.ConnectivityManager;
+import android.net.DhcpInfo;
+import android.net.Network;
+import android.net.NetworkCapabilities;
 import android.net.wifi.WifiManager;
 import android.os.Build;
 import android.os.VibrationEffect;
@@ -80,11 +84,53 @@ public class NativeWebOSPlugin extends Plugin {
         return true;
     }
 
+    public static void dispatchAppLifecycle(String state) {
+        NativeWebOSPlugin inst = instance;
+        if (inst == null) return;
+        JSObject data = new JSObject();
+        data.put("state", state);
+        inst.notifyListeners("appLifecycle", data);
+    }
+
+    private static Network findActiveWifiNetwork(Context context) {
+        if (context == null || Build.VERSION.SDK_INT < Build.VERSION_CODES.LOLLIPOP) return null;
+        try {
+            ConnectivityManager cm = (ConnectivityManager) context.getApplicationContext().getSystemService(Context.CONNECTIVITY_SERVICE);
+            if (cm == null) return null;
+            for (Network net : cm.getAllNetworks()) {
+                NetworkCapabilities caps = cm.getNetworkCapabilities(net);
+                if (caps != null && caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)) {
+                    return net;
+                }
+            }
+        } catch (Exception ignored) {}
+        return null;
+    }
+
+    private static String getWifiBroadcastAddress(Context context) {
+        if (context == null) return null;
+        try {
+            WifiManager wm = (WifiManager) context.getApplicationContext().getSystemService(Context.WIFI_SERVICE);
+            if (wm == null) return null;
+            DhcpInfo dhcp = wm.getDhcpInfo();
+            if (dhcp == null || dhcp.ipAddress == 0 || dhcp.netmask == 0) return null;
+            int broadcast = (dhcp.ipAddress & dhcp.netmask) | ~dhcp.netmask;
+            byte[] quads = new byte[4];
+            for (int k = 0; k < 4; k++) {
+                quads[k] = (byte) ((broadcast >> (k * 8)) & 0xFF);
+            }
+            return InetAddress.getByAddress(quads).getHostAddress();
+        } catch (Exception ignored) {
+            return null;
+        }
+    }
+
     /**
-     * Blasts 3 repeated Wake-on-LAN magic packets to both global broadcast (255.255.255.255)
-     * and the TV's subnet broadcast (e.g. 192.168.1.255) on UDP ports 9 and 7.
+     * Blasts 5 Wake-on-LAN magic packet bursts over the phone's Wi-Fi interface to:
+     * global broadcast (255.255.255.255), DHCP subnet broadcast, TV /24 broadcast,
+     * and TV unicast IP on UDP ports 9 and 7.
      */
-    public static void blastWakeOnLan(String mac, String host, String fallbackBroadcast) throws Exception {
+    public static List<String> blastWakeOnLan(Context context, String mac, String host, String fallbackBroadcast) throws Exception {
         String clean = mac.replaceAll("[^a-fA-F0-9]", "");
         if (clean.length() != 12) {
             throw new IllegalArgumentException("Invalid MAC address");
@@ -101,26 +147,43 @@ public class NativeWebOSPlugin extends Plugin {
 
         List<String> targets = new ArrayList<>();
         targets.add(fallbackBroadcast != null && !fallbackBroadcast.isEmpty() ? fallbackBroadcast : "255.255.255.255");
+
+        String dhcpBroadcast = getWifiBroadcastAddress(context);
+        if (dhcpBroadcast != null && !dhcpBroadcast.isEmpty() && !targets.contains(dhcpBroadcast)) {
+            targets.add(dhcpBroadcast);
+        }
+
         if (host != null && host.matches("^\\d+\\.\\d+\\.\\d+\\.\\d+$")) {
             String subnet = host.substring(0, host.lastIndexOf('.')) + ".255";
             if (!targets.contains(subnet)) targets.add(subnet);
+            if (!targets.contains(host)) targets.add(host);
         }
+
         int[] ports = new int[]{9, 7};
+        Network wifiNet = findActiveWifiNetwork(context);
 
         try (DatagramSocket socket = new DatagramSocket()) {
             socket.setBroadcast(true);
-            for (int round = 0; round < 3; round++) {
+            if (wifiNet != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP_MR1) {
+                try {
+                    wifiNet.bindSocket(socket);
+                } catch (Exception ignored) {}
+            }
+            for (int round = 0; round < 5; round++) {
                 for (String target : targets) {
-                    InetAddress addr = InetAddress.getByName(target);
-                    for (int port : ports) {
-                        socket.send(new DatagramPacket(packet, packet.length, addr, port));
-                    }
+                    try {
+                        InetAddress addr = InetAddress.getByName(target);
+                        for (int port : ports) {
+                            socket.send(new DatagramPacket(packet, packet.length, addr, port));
+                        }
+                    } catch (Exception ignored) {}
                 }
-                if (round < 2) {
-                    Thread.sleep(90);
+                if (round < 4) {
+                    Thread.sleep(80);
                 }
             }
         }
+        return targets;
     }
 
     private synchronized OkHttpClient getClientForUrl(String url) {
@@ -134,7 +197,7 @@ public class NativeWebOSPlugin extends Plugin {
             plainClient = new OkHttpClient.Builder()
                 .connectTimeout(10, TimeUnit.SECONDS)
                 .readTimeout(0, TimeUnit.MILLISECONDS)
-                .pingInterval(25, TimeUnit.SECONDS)
+                .pingInterval(45, TimeUnit.SECONDS)
                 .build();
         }
         return plainClient;
@@ -170,7 +233,7 @@ public class NativeWebOSPlugin extends Plugin {
                 .hostnameVerifier((hostname, session) -> true)
                 .connectTimeout(10, TimeUnit.SECONDS)
                 .readTimeout(0, TimeUnit.MILLISECONDS)
-                .pingInterval(25, TimeUnit.SECONDS)
+                .pingInterval(45, TimeUnit.SECONDS)
                 .build();
         } catch (Exception e) {
             return new OkHttpClient.Builder()
@@ -385,8 +448,13 @@ public class NativeWebOSPlugin extends Plugin {
         }
         executor.execute(() -> {
             try {
-                blastWakeOnLan(mac, host, broadcast);
-                call.resolve();
+                List<String> targets = blastWakeOnLan(getContext(), mac, host, broadcast);
+                JSArray arr = new JSArray();
+                for (String t : targets) arr.put(t);
+                JSObject res = new JSObject();
+                res.put("targets", arr);
+                res.put("bursts", 5);
+                call.resolve(res);
             } catch (Exception e) {
                 call.reject("Wake-on-LAN failed: " + e.getMessage());
             }

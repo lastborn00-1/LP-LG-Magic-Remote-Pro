@@ -177,8 +177,8 @@ export function startMockLGTV(port = Number(process.argv[2] || 3000)) {
           break
         case 'ssap://com.webos.service.connectionmanager/getinfo':
           respond({
-            wired: { macAddress: 'A8:23:FE:11:22:33' },
-            wifi: { macAddress: 'A8:23:FE:44:55:66' },
+            wiredInfo: { macAddress: 'A8:23:FE:11:22:33' },
+            wifiInfo: { macAddress: 'A8:23:FE:44:55:66' },
           })
           break
         case 'ssap://com.webos.service.tvpower/power/getPowerState':

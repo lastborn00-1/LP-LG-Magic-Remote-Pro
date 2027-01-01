@@ -11,6 +11,7 @@ import {
 } from 'lucide-react'
 import { useTV } from '../app/TVContext'
 import { bridgeClientService } from '../services/bridge/BridgeClientService'
+import { isNativeApp, nativeSendWakeOnLan } from '../services/native/NativeTransport'
 import { tvStorageService } from '../services/storage/TVStorageService'
 import { formatMacAddress, generateWolCommand } from '../utils/network'
 
@@ -26,6 +27,7 @@ export function SettingsPage({ onOpenDiagnostics }: SettingsPageProps) {
     installedApps,
     updateSettings,
     updateTVVolumeCap,
+    updateTVMac,
     connectToTV,
     disconnectTV,
     forgetTV,
@@ -39,9 +41,14 @@ export function SettingsPage({ onOpenDiagnostics }: SettingsPageProps) {
   const [qaDigit, setQaDigit] = useState('1')
   const [qaAppId, setQaAppId] = useState('netflix')
   const [qaLabel, setQaLabel] = useState('Netflix')
+  const [manualMac, setManualMac] = useState('')
   const fileInputRef = useRef<HTMLInputElement | null>(null)
 
-  const activeTV = savedTVs.find((t) => t.id === status.activeTV?.id) ?? status.activeTV
+  const activeTV =
+    savedTVs.find((t) => t.id === status.activeTV?.id) ??
+    status.activeTV ??
+    savedTVs.find((t) => t.clientKey) ??
+    savedTVs[0]
   const primaryMac = activeTV?.deviceInfo?.wifiMac || activeTV?.deviceInfo?.wiredMac
 
   const copyText = (text: string, label: string) => {
@@ -194,20 +201,71 @@ export function SettingsPage({ onOpenDiagnostics }: SettingsPageProps) {
               />
             </div>
 
-            {primaryMac && (
-              <div className="flex items-center justify-between gap-2 rounded-xl border border-white/[0.07] bg-white/[0.025] px-3 py-2.5 text-[11px]">
-                <div className="min-w-0 text-[var(--text-secondary)]">
-                  <strong className="text-zinc-200">Wake-on-LAN:</strong>{' '}
-                  <code className="break-all text-zinc-300">{generateWolCommand(primaryMac)}</code>
-                </div>
+            {/* Manual MAC Override for Wake-on-LAN */}
+            <div className="rounded-xl border border-white/[0.06] bg-black/25 p-3">
+              <div className="mb-1.5 text-[11px] font-medium text-[var(--text-secondary)]">
+                Wake-on-LAN MAC Address (auto-read from TV or enter manually)
+              </div>
+              <div className="flex gap-2">
+                <input
+                  type="text"
+                  value={manualMac}
+                  onChange={(e) => setManualMac(e.target.value)}
+                  placeholder={primaryMac ? formatMacAddress(primaryMac) : 'AA:BB:CC:DD:EE:FF'}
+                  className="tabular min-w-0 flex-1 rounded-lg border border-white/10 bg-black/40 px-2.5 py-1.5 text-xs uppercase text-white placeholder:text-zinc-500 focus:border-[var(--accent)] focus:outline-none"
+                />
                 <button
                   type="button"
-                  onClick={() => copyText(generateWolCommand(primaryMac), 'WoL command')}
-                  aria-label="Copy Wake-on-LAN command"
-                  className="hw-key shrink-0 rounded-lg p-2"
+                  onClick={() => {
+                    updateTVMac(activeTV.id, manualMac)
+                    setManualMac('')
+                  }}
+                  className="hw-key shrink-0 rounded-lg px-3 py-1.5 text-[11px] font-semibold"
                 >
-                  <Copy className="h-3.5 w-3.5" />
+                  Save MAC
                 </button>
+              </div>
+              <p className="mt-1.5 text-[10px] leading-relaxed text-[var(--text-muted)]">
+                Find on TV: <strong>Settings → Network → Wi-Fi Connection → Advanced Wi-Fi Settings</strong>.
+                Also enable <strong>General → Mobile TV On → Turn On via Wi-Fi</strong>.
+              </p>
+            </div>
+
+            {primaryMac && (
+              <div className="space-y-2 rounded-xl border border-white/[0.07] bg-white/[0.025] px-3 py-2.5 text-[11px]">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="min-w-0 text-[var(--text-secondary)]">
+                    <strong className="text-zinc-200">Wake-on-LAN:</strong>{' '}
+                    <code className="break-all text-zinc-300">{generateWolCommand(primaryMac)}</code>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => copyText(generateWolCommand(primaryMac), 'WoL command')}
+                    aria-label="Copy Wake-on-LAN command"
+                    className="hw-key shrink-0 rounded-lg p-2"
+                  >
+                    <Copy className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+                {isNativeApp() && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      void nativeSendWakeOnLan(primaryMac, activeTV.host)
+                        .then((res) => {
+                          const detail =
+                            res && Array.isArray(res.targets) && res.targets.length > 0
+                              ? `${res.bursts ?? 5}x bursts → ${res.targets.join(', ')}`
+                              : 'ports 7 & 9'
+                          showBanner(`Test WoL sent (${detail})`)
+                        })
+                        .catch((err) => showBanner(err instanceof Error ? err.message : String(err)))
+                    }}
+                    className="hw-key w-full rounded-lg px-3 py-1.5 text-[11px] font-semibold text-white"
+                  >
+                    Send Test Wake-on-LAN Packet
+                  </button>
+                )}
               </div>
             )}
 

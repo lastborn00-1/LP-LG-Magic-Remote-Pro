@@ -204,4 +204,28 @@ describe('LG webOS SSAP integration against mock UN73006LA server', () => {
     expect(failingManager.getSnapshot().connectionState).toBe('error')
     failingManager.disconnect()
   })
+
+  it('pauses retries in background and silently reconnects on resume', async () => {
+    const resumeManager = new WebOSConnectionManager()
+    await resumeManager.connect({
+      id: 'tv_resume',
+      name: 'Resume Test UN73006LA',
+      host: '127.0.0.1',
+      protocol: 'ws',
+      port: mock.port,
+      clientKey: 'mock_client_key_un73006la_9f3c',
+      createdAt: Date.now(),
+    })
+    expect(resumeManager.getSnapshot().connectionState).toBe('connected')
+
+    resumeManager.setBackgrounded(true)
+    resumeManager.socket.disconnect()
+    await new Promise((r) => setTimeout(r, 40))
+    expect(resumeManager.getSnapshot().connectionState).toBe('reconnecting')
+
+    resumeManager.setBackgrounded(false)
+    await resumeManager.ensureConnected(3000)
+    expect(resumeManager.getSnapshot().connectionState).toBe('connected')
+    resumeManager.disconnect()
+  })
 })

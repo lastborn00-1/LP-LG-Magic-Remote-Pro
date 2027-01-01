@@ -41,17 +41,30 @@ export class WebOSCommandService {
   }
 
   async getNetworkMacs(): Promise<{ wiredMac?: string; wifiMac?: string }> {
+    let wiredMac: string | undefined
+    let wifiMac: string | undefined
+    const pickMac = (node: Record<string, unknown> | undefined) =>
+      asString(node?.macAddress) ?? asString(node?.mac)
+
     try {
       const res = await this.socket.request(SSAP_URIS.getConnectionInfo)
-      const wired = asRecord(res.wired)
-      const wifi = asRecord(res.wifi)
-      return {
-        wiredMac: asString(wired?.macAddress),
-        wifiMac: asString(wifi?.macAddress),
-      }
+      wiredMac = pickMac(asRecord(res.wiredInfo) ?? asRecord(res.wired))
+      wifiMac = pickMac(asRecord(res.wifiInfo) ?? asRecord(res.wifi))
     } catch {
-      return {}
+      // Fall through to getStatus
     }
+
+    if (!wifiMac && !wiredMac) {
+      try {
+        const res = await this.socket.request(SSAP_URIS.getConnectionStatus)
+        wiredMac = pickMac(asRecord(res.wiredInfo) ?? asRecord(res.wired))
+        wifiMac = pickMac(asRecord(res.wifiInfo) ?? asRecord(res.wifi))
+      } catch {
+        // ignore if unsupported
+      }
+    }
+
+    return { wiredMac, wifiMac }
   }
 
   async getPowerState(): Promise<PowerState> {

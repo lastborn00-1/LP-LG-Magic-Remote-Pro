@@ -42,7 +42,7 @@ export class SSAPSocket {
     return this.lastLatencyMs
   }
 
-  connect(url: string, timeoutMs = TIMING.connectTimeoutMs): Promise<void> {
+  connect(url: string, timeoutMs: number = TIMING.connectTimeoutMs): Promise<void> {
     this.disconnect()
 
     return new Promise((resolve, reject) => {
@@ -149,7 +149,7 @@ export class SSAPSocket {
   request(
     uri: string,
     payload: Record<string, unknown> = {},
-    timeoutMs = TIMING.requestTimeoutMs,
+    timeoutMs: number = TIMING.requestTimeoutMs,
   ): Promise<Record<string, unknown>> {
     if (!this.isOpen || !this.ws) {
       return Promise.reject(new Error('Not connected to TV'))

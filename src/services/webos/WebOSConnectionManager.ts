@@ -47,6 +47,10 @@ export class WebOSConnectionManager {
   private pairingProtocolUsed: 'signed' | 'unsigned' | null = null
   private manualDisconnect = false
   private hasEstablishedSession = false
+  private shouldAutoReconnect = false
+  private isBackgrounded = false
+  private connectPromise: Promise<void> | null = null
+  private connectingTargetKey: string | null = null
   private reconnectAttempts = 0
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null
   private subscriptionIds: string[] = []
@@ -89,10 +93,20 @@ export class WebOSConnectionManager {
       this.pointer.disconnect()
       this.keyboard.reset()
       this.subscriptionIds = []
-      if (!this.manualDisconnect && this.hasEstablishedSession && this.activeTV) {
+      if (!this.manualDisconnect && this.shouldAutoReconnect && this.activeTV) {
         const settings = tvStorageService.getSettings()
         if (settings.autoReconnect) {
-          this.scheduleReconnect(settings.reconnectIntervalMs)
+          if (this.isBackgrounded) {
+            this.clearReconnectTimer()
+            this.connectionState = 'reconnecting'
+            this.connectionError = 'Paused in background — resuming automatically…'
+            this.emit()
+            return
+          }
+          // Ignore close events triggered while another connect() attempt is already running
+          if (!this.connectPromise) {
+            this.scheduleReconnect(settings.reconnectIntervalMs)
+          }
           return
         }
       }
@@ -128,13 +142,23 @@ export class WebOSConnectionManager {
     }
   }
 
-  async connect(tv: SavedTV): Promise<void> {
+  connect(tv: SavedTV, options?: { silent?: boolean }): Promise<void> {
+    const targetKey = `${tv.protocol}://${tv.host}:${tv.port}`
+    if (this.connectPromise && this.connectingTargetKey === targetKey) {
+      return this.connectPromise
+    }
+
+    const silent = Boolean(options?.silent)
     this.clearReconnectTimer()
     this.manualDisconnect = false
-    this.hasEstablishedSession = false
+    if (silent || this.hasEstablishedSession || tv.clientKey) {
+      this.shouldAutoReconnect = true
+    } else {
+      this.shouldAutoReconnect = false
+    }
     this.activeTV = tv
     this.connectionError = null
-    this.connectionState = 'connecting'
+    this.connectionState = silent ? 'reconnecting' : 'connecting'
     tvStorageService.setActiveTVId(tv.id)
     this.emit()
 
@@ -151,50 +175,82 @@ export class WebOSConnectionManager {
         : `Connecting to ${tv.name} at ${directUrl}`,
     )
 
-    try {
-      await this.socket.connect(url, TIMING.connectTimeoutMs)
+    this.connectingTargetKey = targetKey
+    let promise: Promise<void> | null = null
+    promise = (async () => {
+      try {
+        await this.socket.connect(url, silent ? 5000 : TIMING.connectTimeoutMs)
 
-      const pairingResult = await this.pairing.register(
-        this.socket,
-        tv.clientKey,
-        () => {
-          this.connectionState = 'awaiting_pairing'
+        const pairingResult = await this.pairing.register(
+          this.socket,
+          tv.clientKey,
+          () => {
+            this.connectionState = 'awaiting_pairing'
+            this.emit()
+          },
+        )
+
+        this.pairingProtocolUsed = pairingResult.protocolUsed
+        const latestSaved = tvStorageService.getSavedTVs().find((t) => t.id === tv.id)
+        const updatedTV: SavedTV = {
+          ...(latestSaved ?? tv),
+          clientKey: pairingResult.clientKey,
+          lastConnectedAt: Date.now(),
+        }
+        this.activeTV = updatedTV
+        tvStorageService.saveTV(updatedTV)
+
+        this.reconnectAttempts = 0
+        this.hasEstablishedSession = true
+        this.shouldAutoReconnect = true
+        this.connectionState = 'connected'
+        this.connectionError = null
+        this.powerState = 'on'
+        this.screenOff = false
+        this.emit()
+
+        await this.bootstrapPostConnection()
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err)
+        diagnosticLogger.log('error', 'CONN', message)
+        this.socket.disconnect()
+
+        const settings = tvStorageService.getSettings()
+        if (
+          !this.manualDisconnect &&
+          (silent || this.hasEstablishedSession) &&
+          this.shouldAutoReconnect &&
+          settings.autoReconnect
+        ) {
+          if (this.isBackgrounded) {
+            this.connectionState = 'reconnecting'
+            this.connectionError = 'Paused in background — resuming automatically…'
+            this.emit()
+          } else {
+            this.scheduleReconnect(Math.min(settings.reconnectIntervalMs, 2000))
+          }
+        } else {
+          this.connectionError = message
+          this.connectionState = 'error'
           this.emit()
-        },
-      )
-
-      this.pairingProtocolUsed = pairingResult.protocolUsed
-      const updatedTV: SavedTV = {
-        ...tv,
-        clientKey: pairingResult.clientKey,
-        lastConnectedAt: Date.now(),
+        }
+        throw err
+      } finally {
+        if (this.connectPromise === promise) {
+          this.connectPromise = null
+          this.connectingTargetKey = null
+        }
       }
-      this.activeTV = updatedTV
-      tvStorageService.saveTV(updatedTV)
+    })()
 
-      this.reconnectAttempts = 0
-      this.hasEstablishedSession = true
-      this.connectionState = 'connected'
-      this.connectionError = null
-      this.powerState = 'on'
-      this.screenOff = false
-      this.emit()
-
-      await this.bootstrapPostConnection()
-    } catch (err) {
-      const message = err instanceof Error ? err.message : String(err)
-      this.connectionError = message
-      this.connectionState = 'error'
-      diagnosticLogger.log('error', 'CONN', message)
-      this.socket.disconnect()
-      this.emit()
-      throw err
-    }
+    this.connectPromise = promise
+    return promise
   }
 
   disconnect(): void {
     this.manualDisconnect = true
     this.hasEstablishedSession = false
+    this.shouldAutoReconnect = false
     this.clearReconnectTimer()
     for (const id of this.subscriptionIds) {
       this.socket.unsubscribe(id)
@@ -208,25 +264,80 @@ export class WebOSConnectionManager {
     this.emit()
   }
 
+  setBackgrounded(backgrounded: boolean): void {
+    this.isBackgrounded = backgrounded
+    if (backgrounded) {
+      // Avoid racking up failing reconnects while Android freezes background network access
+      this.clearReconnectTimer()
+      return
+    }
+    void this.handleVisibilityResume()
+  }
+
   /**
-   * Called on phone unlock / tab foreground (`visibilitychange`).
-   * Pings the live socket or reconnects immediately if the OS killed it while sleeping.
+   * Ensures a live connection exists before executing a user remote command.
+   * Reuses any in-flight reconnect so tapping a button immediately after opening
+   * the app silently resumes instead of popping up a "Connect TV" dialog.
+   */
+  async ensureConnected(timeoutMs = 5500): Promise<void> {
+    if (this.socket.isOpen && this.connectionState === 'connected') return
+    if (this.manualDisconnect) {
+      throw new Error('TV disconnected manually')
+    }
+    const target = this.getAutoReconnectTarget()
+    if (!target) {
+      throw new Error('No paired TV saved')
+    }
+    const conn = this.connectPromise ?? this.connect(target, { silent: true })
+    await Promise.race([
+      conn,
+      new Promise<void>((_, reject) =>
+        setTimeout(() => reject(new Error('TV is still waking up — try again in a second')), timeoutMs),
+      ),
+    ])
+  }
+
+  getAutoReconnectTarget(): SavedTV | null {
+    if (this.activeTV?.clientKey) {
+      return tvStorageService.getSavedTVs().find((t) => t.id === this.activeTV!.id) ?? this.activeTV
+    }
+    const saved = tvStorageService.getSavedTVs()
+    const preferredId = tvStorageService.getActiveTVId()
+    return (
+      (preferredId ? saved.find((t) => t.id === preferredId && t.clientKey) : undefined) ??
+      saved.find((t) => t.clientKey) ??
+      null
+    )
+  }
+
+  /**
+   * Called on phone unlock / Android onResume / tab foreground (`visibilitychange`).
+   * Pings the live socket or silently reconnects immediately if the OS dropped it.
    */
   async handleVisibilityResume(): Promise<void> {
-    if (this.manualDisconnect || !this.activeTV) return
+    this.isBackgrounded = false
+    if (this.manualDisconnect) return
+    const target = this.getAutoReconnectTarget()
+    if (!target) return
+
+    if (this.connectPromise) return
+
     if (this.socket.isOpen) {
       try {
-        await this.commands.getPowerState()
+        await this.socket.request(SSAP_URIS.getPowerState, {}, 2000)
         if (!this.pointer.isConnected) {
           void this.pointer.connect(this.socket).catch(() => undefined)
         }
+        return
       } catch {
+        diagnosticLogger.log('warn', 'CONN', 'Socket went stale while backgrounded — reconnecting silently')
         this.socket.disconnect()
       }
-      return
     }
-    if (this.hasEstablishedSession && tvStorageService.getSettings().autoReconnect) {
-      void this.connect(this.activeTV).catch(() => undefined)
+
+    if (tvStorageService.getSettings().autoReconnect || this.hasEstablishedSession) {
+      this.reconnectAttempts = 0
+      void this.connect(target, { silent: true }).catch(() => undefined)
     }
   }
 
@@ -253,6 +364,14 @@ export class WebOSConnectionManager {
     }
 
     this.mergeDeviceInfo(merged)
+    const macFound = merged.wifiMac || merged.wiredMac
+    diagnosticLogger.log(
+      macFound ? 'success' : 'warn',
+      'INFO',
+      macFound
+        ? `TV MAC captured for Wake-on-LAN (Wi-Fi: ${merged.wifiMac ?? '—'}, Wired: ${merged.wiredMac ?? '—'})`
+        : 'TV did not report a MAC address — you can enter it manually in Settings.',
+    )
     return this.activeTV?.deviceInfo ?? {}
   }
 
@@ -441,18 +560,25 @@ export class WebOSConnectionManager {
 
   private scheduleReconnect(baseIntervalMs: number): void {
     this.clearReconnectTimer()
+    if (this.isBackgrounded) {
+      this.connectionState = 'reconnecting'
+      this.connectionError = 'Paused in background — resuming automatically…'
+      this.emit()
+      return
+    }
     this.reconnectAttempts += 1
-    const delay = Math.min(
-      baseIntervalMs * Math.pow(1.4, Math.min(this.reconnectAttempts - 1, 5)),
-      TIMING.maxReconnectDelayMs,
-    )
+    const base = Math.min(Math.max(baseIntervalMs, 600), 3000)
+    const delay =
+      this.reconnectAttempts === 1
+        ? 450
+        : Math.min(base * Math.pow(1.45, Math.min(this.reconnectAttempts - 2, 5)), 12000)
     this.connectionState = 'reconnecting'
-    this.connectionError = `Connection lost. Retrying in ${Math.round(delay / 1000)}s…`
+    this.connectionError = `Reconnecting in ${Math.max(1, Math.round(delay / 1000))}s…`
     this.emit()
 
     this.reconnectTimer = setTimeout(() => {
-      if (this.manualDisconnect || !this.activeTV) return
-      void this.connect(this.activeTV).catch(() => undefined)
+      if (this.manualDisconnect || this.isBackgrounded || !this.activeTV) return
+      void this.connect(this.activeTV, { silent: true }).catch(() => undefined)
     }, delay)
   }
 

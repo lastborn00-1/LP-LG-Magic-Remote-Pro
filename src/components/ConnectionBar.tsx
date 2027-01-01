@@ -31,7 +31,7 @@ export function ConnectionBar({ onOpenDiagnostics }: ConnectionBarProps) {
     reconnecting: {
       dot: 'bg-amber-400 animate-pulse',
       label: 'Reconnecting…',
-      sub: activeTV?.host ?? 'Waiting for TV',
+      sub: activeTV?.host ? `${activeTV.host} · Resuming` : 'Resuming connection…',
       icon: Radio,
     },
     error: {

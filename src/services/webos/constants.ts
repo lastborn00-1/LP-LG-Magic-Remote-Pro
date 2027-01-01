@@ -3,6 +3,7 @@ export const SSAP_URIS = {
   getSystemInfo: 'ssap://system/getSystemInfo',
   getCurrentSWInformation: 'ssap://com.webos.service.update/getCurrentSWInformation',
   getConnectionInfo: 'ssap://com.webos.service.connectionmanager/getinfo',
+  getConnectionStatus: 'ssap://com.webos.service.connectionmanager/getStatus',
   turnOff: 'ssap://system/turnOff',
   getPowerState: 'ssap://com.webos.service.tvpower/power/getPowerState',
   turnOffScreen: 'ssap://com.webos.service.tvpower/power/turnOffScreen',

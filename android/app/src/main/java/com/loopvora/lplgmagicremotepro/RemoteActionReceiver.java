@@ -27,7 +27,7 @@ public class RemoteActionReceiver extends BroadcastReceiver {
             if (mac != null && !mac.isEmpty()) {
                 Executors.newSingleThreadExecutor().execute(() -> {
                     try {
-                        NativeWebOSPlugin.blastWakeOnLan(mac, host, "255.255.255.255");
+                        NativeWebOSPlugin.blastWakeOnLan(context, mac, host, "255.255.255.255");
                     } catch (Exception ignored) {}
                 });
                 return;

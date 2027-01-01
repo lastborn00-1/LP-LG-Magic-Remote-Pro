@@ -9,7 +9,11 @@ interface NativeWebOSPluginInterface {
   wsSend(options: { socketId: string; data: string }): Promise<void>
   wsClose(options: { socketId: string; code?: number; reason?: string }): Promise<void>
   discoverTVs(options?: { timeoutMs?: number }): Promise<{ devices: DiscoveredTV[] }>
-  sendWakeOnLan(options: { mac: string; broadcast?: string; host?: string }): Promise<void>
+  sendWakeOnLan(options: {
+    mac: string
+    broadcast?: string
+    host?: string
+  }): Promise<{ targets?: string[]; bursts?: number } | void>
   vibrate(options: { ms: number }): Promise<void>
   setHardwareVolumeKeys(options: { enabled: boolean }): Promise<void>
   updateNotificationRemote(options: {
@@ -44,6 +48,10 @@ interface NativeWebOSPluginInterface {
   addListener(
     eventName: 'remoteAction',
     listener: (data: { action: NativeRemoteAction }) => void,
+  ): Promise<PluginListenerHandle>
+  addListener(
+    eventName: 'appLifecycle',
+    listener: (data: { state: 'pause' | 'resume' }) => void,
   ): Promise<PluginListenerHandle>
 }
 
@@ -167,11 +175,11 @@ export async function nativeSendWakeOnLan(
   mac: string,
   host?: string,
   broadcast = '255.255.255.255',
-): Promise<void> {
+): Promise<{ targets?: string[]; bursts?: number } | void> {
   if (!isNativeApp()) {
     throw new Error('Native Wake-on-LAN is only available in the Android app.')
   }
-  await NativeWebOS.sendWakeOnLan({ mac, host, broadcast })
+  return await NativeWebOS.sendWakeOnLan({ mac, host, broadcast })
 }
 
 export async function nativeVibrate(ms: number): Promise<void> {
@@ -212,6 +220,16 @@ export async function nativeSubscribeRemoteAction(
 ): Promise<() => void> {
   if (!isNativeApp()) return () => undefined
   const handle = await NativeWebOS.addListener('remoteAction', (e) => handler(e.action))
+  return () => {
+    void handle.remove().catch(() => undefined)
+  }
+}
+
+export async function nativeSubscribeAppLifecycle(
+  handler: (state: 'pause' | 'resume') => void,
+): Promise<() => void> {
+  if (!isNativeApp()) return () => undefined
+  const handle = await NativeWebOS.addListener('appLifecycle', (e) => handler(e.state))
   return () => {
     void handle.remove().catch(() => undefined)
   }

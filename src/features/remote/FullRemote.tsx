@@ -58,6 +58,7 @@ function RepeatButton({
 export function FullRemote() {
   const {
     status,
+    savedTVs,
     settings,
     updateSettings,
     sendButton,
@@ -136,11 +137,22 @@ export function FullRemote() {
 
   const handlePowerButton = () => {
     if (status.connectionState !== 'connected') {
-      const mac = status.activeTV?.deviceInfo?.wifiMac || status.activeTV?.deviceInfo?.wiredMac
+      const targetTV =
+        savedTVs.find((t) => t.id === status.activeTV?.id) ??
+        status.activeTV ??
+        savedTVs.find((t) => t.deviceInfo?.wifiMac || t.deviceInfo?.wiredMac) ??
+        savedTVs[0]
+      const mac = targetTV?.deviceInfo?.wifiMac || targetTV?.deviceInfo?.wiredMac
       if (isNativeApp() && mac) {
         feedbackService.tap('heavy')
-        void nativeSendWakeOnLan(mac, status.activeTV?.host)
-          .then(() => showBanner('Wake-on-LAN magic packets sent (ports 7 & 9)'))
+        void nativeSendWakeOnLan(mac, targetTV?.host)
+          .then((res) => {
+            const detail =
+              res && Array.isArray(res.targets) && res.targets.length > 0
+                ? `${res.bursts ?? 5}x bursts → ${res.targets.join(', ')}`
+                : 'ports 7 & 9'
+            showBanner(`Wake-on-LAN sent (${detail})`)
+          })
           .catch((err) => showBanner(err instanceof Error ? err.message : String(err)))
         return
       }
@@ -154,7 +166,7 @@ export function FullRemote() {
       }
       showBanner(
         isNativeApp()
-          ? 'Connect once while TV is on to learn its MAC address for Wake-on-LAN.'
+          ? 'No TV MAC saved yet — connect once while TV is on, or enter it in Settings.'
           : 'TV is off/disconnected. For true Power-On, use the Android app or local bridge.',
       )
       return
