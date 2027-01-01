@@ -90,6 +90,28 @@ export function TVProvider({ children }: { children: React.ReactNode }) {
     setToastMessage(message)
   }, [])
 
+  // Auto-detect same-origin LP LG Magic Remote Pro bridge when served via `npm run bridge`
+  useEffect(() => {
+    if (typeof window === 'undefined' || window.location.protocol !== 'http:') return
+    let cancelled = false
+    void fetch('./api/health')
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (cancelled || !data?.ok || !data?.service?.includes('bridge')) return
+        const origin = window.location.origin
+        setSettings((prev) => {
+          if (prev.bridgeUrl === origin) return prev
+          const next = { ...prev, bridgeUrl: origin }
+          tvStorageService.saveSettings(next)
+          return next
+        })
+      })
+      .catch(() => undefined)
+    return () => {
+      cancelled = true
+    }
+  }, [])
+
   // Detect Web Share Target URL parameter on launch
   useEffect(() => {
     if (typeof window === 'undefined') return
