@@ -324,9 +324,18 @@ export function AddTVModal() {
         )}
 
         {!native && (
-          <div className="flex items-start gap-2 rounded-xl border border-white/[0.06] bg-white/[0.02] p-2.5 text-[10px] leading-relaxed text-[var(--text-muted)]">
-            <Info className="mt-0.5 h-3.5 w-3.5 shrink-0" />
-            <span>{discoveryInfo.reason}</span>
+          <div className="space-y-2">
+            <a
+              href="./LP-LG-Magic-Remote-Pro.apk"
+              download="LP-LG-Magic-Remote-Pro.apk"
+              className="flex items-center justify-center gap-2 rounded-xl border border-emerald-500/30 bg-emerald-500/15 px-3 py-2 text-xs font-semibold text-emerald-200 transition hover:bg-emerald-500/25"
+            >
+              Download Android App (.apk) — Bypasses Browser Origin Block
+            </a>
+            <div className="flex items-start gap-2 rounded-xl border border-white/[0.06] bg-white/[0.02] p-2.5 text-[10px] leading-relaxed text-[var(--text-muted)]">
+              <Info className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+              <span>{discoveryInfo.reason}</span>
+            </div>
           </div>
         )}
 
