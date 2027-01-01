@@ -92,14 +92,14 @@ export const SSAP_PERMISSIONS = [
 export const PAIRING_MANIFEST_BASE = {
   manifestVersion: 1,
   appVersion: '1.2',
-  appId: 'com.lgmagicremotepro.pwa',
-  vendorName: 'LG Magic Remote Pro',
-  appName: 'LG Magic Remote Pro',
+  appId: 'com.loopvora.lplgmagicremotepro',
+  vendorName: 'Loopvora Technologies',
+  appName: 'LP LG Magic Remote Pro',
   localizedAppNames: {
-    '': 'LG Magic Remote Pro',
+    '': 'LP LG Magic Remote Pro',
   },
   localizedVendorNames: {
-    '': 'LG Magic Remote Pro',
+    '': 'Loopvora Technologies',
   },
   permissions: SSAP_PERMISSIONS,
 }

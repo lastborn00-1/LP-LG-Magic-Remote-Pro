@@ -35,7 +35,7 @@ jobs:
 
       - name: Build for GitHub Pages
         env:
-          VITE_BASE_PATH: /lg-magic-remote-pro/
+          VITE_BASE_PATH: /LP-LG-Magic-Remote-Pro/
         run: npm run build
 
       - name: Upload Pages artifact

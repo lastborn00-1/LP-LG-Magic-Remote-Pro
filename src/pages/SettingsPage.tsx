@@ -630,8 +630,11 @@ export function SettingsPage({ onOpenDiagnostics }: SettingsPageProps) {
 
       {/* About */}
       <section className="surface-panel rounded-2xl p-4 text-xs text-[var(--text-secondary)]">
-        <div className="font-semibold text-white">LG Magic Remote Pro · PWA v1.2</div>
-        <p className="mt-1 leading-relaxed">
+        <div className="font-semibold text-white">LP LG Magic Remote Pro · PWA v1.2</div>
+        <div className="mt-0.5 text-[11px] font-medium text-[var(--accent)]">
+          By Loopvora Technologies
+        </div>
+        <p className="mt-1.5 leading-relaxed">
           Built for the 2020 LG UN73006LA (webOS 5.x) with extensible SSAP support for other LG
           webOS TVs. Zero cloud backend, zero Firebase, zero paid APIs. Pairing keys stay strictly
           in your browser storage and are redacted in logs.

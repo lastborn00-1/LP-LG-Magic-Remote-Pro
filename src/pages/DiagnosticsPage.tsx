@@ -292,7 +292,7 @@ export function DiagnosticsPage({ onBack }: DiagnosticsPageProps) {
             disabled={!connected || busy}
             onClick={() =>
               void runCheck('TV Toast', async () => {
-                await webosManager.commands.showToast('LG Magic Remote Pro connected!')
+                await webosManager.commands.showToast('LP LG Magic Remote Pro connected!')
                 return 'Toast banner displayed on TV'
               })
             }

@@ -1,4 +1,4 @@
-const CACHE_NAME = 'lg-magic-remote-pro-shell-v2'
+const CACHE_NAME = 'lp-lg-magic-remote-pro-shell-v1'
 const APP_SHELL = [
   './',
   './index.html',

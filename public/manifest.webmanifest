@@ -1,7 +1,7 @@
 {
-  "name": "LG Magic Remote Pro",
-  "short_name": "LG Remote",
-  "description": "Local Wi-Fi LG webOS Smart TV remote replacement for LG UN73006LA and webOS 5.x+.",
+  "name": "LP LG Magic Remote Pro",
+  "short_name": "LP LG Remote",
+  "description": "LP LG Magic Remote Pro by Loopvora Technologies — Local Wi-Fi LG webOS Smart TV remote replacement for LG UN73006LA and webOS 5.x+.",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",

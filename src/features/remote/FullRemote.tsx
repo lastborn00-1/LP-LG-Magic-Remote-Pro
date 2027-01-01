@@ -212,7 +212,7 @@ export function FullRemote() {
 
         <div className="flex flex-col items-center">
           <span className="text-[10px] font-semibold tracking-[0.22em] text-[var(--text-muted)]">
-            MAGIC PRO
+            LP MAGIC PRO
           </span>
           <span className="tabular mt-0.5 text-[9px] tracking-wider text-zinc-500">
             {sleepRemainingSec !== null

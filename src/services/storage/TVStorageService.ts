@@ -229,7 +229,7 @@ export class TVStorageService {
   importConfig(jsonText: string): { tvsImported: number; settingsUpdated: boolean } {
     const parsed = JSON.parse(jsonText) as Partial<ExportedConfig>
     if (!parsed || typeof parsed !== 'object' || !parsed.settings) {
-      throw new Error('Invalid LG Magic Remote Pro backup file.')
+      throw new Error('Invalid LP LG Magic Remote Pro backup file.')
     }
 
     let tvsImported = 0

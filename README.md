@@ -1,7 +1,10 @@
-# LG Magic Remote Pro
+# LP LG Magic Remote Pro
+
+**By Loopvora Technologies**
 
 A mobile-first, installable Progressive Web Application (PWA) built specifically for the **2020 LG UN73006LA (webOS 5.x)** and extensible to other LG webOS televisions over local Wi-Fi.
 
+- **Live Demo (GitHub Pages):** https://lastborn00-1.github.io/LP-LG-Magic-Remote-Pro/
 - **No cloud backend · No Firebase · No paid APIs · Zero subscription dependencies**
 - Communicates directly from your phone/browser to the TV using LG's **SSAP WebSocket protocol** (`ws://<TV_IP>:3000` or `wss://<TV_IP>:3001`) and `getPointerInputSocket` line-based frames.
 
