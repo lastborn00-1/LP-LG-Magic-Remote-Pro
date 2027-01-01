@@ -75,11 +75,15 @@ export class SSAPSocket {
           settled = true
           clearTimeout(timer)
           diagnosticLogger.log('error', 'WS', `WebSocket handshake failed: ${url}`)
-          reject(
-            new Error(
-              `Unable to connect to ${url}. Ensure the TV is on, on the same Wi-Fi, and LG Connect Apps / Mobile TV On is enabled.`,
-            ),
-          )
+          const isHttpsOrigin = typeof window !== 'undefined' && window.location.protocol === 'https:'
+          const httpCertUrl = url.replace(/^wss:/i, 'https:')
+          const reason =
+            url.startsWith('ws:') && isHttpsOrigin
+              ? `Blocked by browser HTTPS Mixed Content policy (${url}). Switch to wss:// (port 3001) on GitHub Pages, or open this app over local HTTP.`
+              : url.startsWith('wss:')
+                ? `WSS handshake failed for ${url}. First open ${httpCertUrl} in a new browser tab and tap "Advanced → Proceed" to trust the TV's self-signed certificate, and confirm LG Connect Apps is On. (Some older 2020 webOS 5.x firmware only accepts port 3000 over local HTTP.)`
+                : `Unable to connect to ${url}. Ensure the TV is on, on the same Wi-Fi, and LG Connect Apps is enabled.`
+          reject(new Error(reason))
         }
       }
 
