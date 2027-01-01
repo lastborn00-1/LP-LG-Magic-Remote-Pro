@@ -23,7 +23,7 @@ export function AddTVModal() {
     typeof window !== 'undefined' && window.location.protocol === 'https:' ? 'wss' : 'ws'
 
   const [name, setName] = useState('')
-  const [host, setHost] = useState('192.168.1.')
+  const [host, setHost] = useState('')
   const [protocol, setProtocol] = useState<ConnectionProtocol>(defaultProto)
   const [port, setPort] = useState(String(defaultPortForProtocol(defaultProto)))
   const [showAdvanced, setShowAdvanced] = useState(false)
@@ -60,8 +60,9 @@ export function AddTVModal() {
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
     setError(null)
-    if (!isValidHost(host)) {
-      setError('Enter a valid IPv4 address (e.g. 192.168.1.53) or hostname.')
+    const cleanedHost = host.trim().replace(/^(wss?|https?):\/\//i, '').replace(/\/.*$/, '')
+    if (!isValidHost(cleanedHost)) {
+      setError('Enter a valid IPv4 address (e.g. 192.168.1.53) with no trailing dot or spaces.')
       return
     }
     const parsedPort = Number(port) || defaultPortForProtocol(protocol)
@@ -71,7 +72,7 @@ export function AddTVModal() {
     }
     setSubmitting(true)
     try {
-      await addAndConnectTV({ name, host, protocol, port: parsedPort })
+      await addAndConnectTV({ name, host: cleanedHost, protocol, port: parsedPort })
       setName('')
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err))

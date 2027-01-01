@@ -43,7 +43,7 @@ export function DiagnosticsPage({ onBack }: DiagnosticsPageProps) {
   const defaultProto: ConnectionProtocol =
     status.activeTV?.protocol ??
     (typeof window !== 'undefined' && window.location.protocol === 'https:' ? 'wss' : 'ws')
-  const [host, setHost] = useState(status.activeTV?.host ?? '192.168.1.')
+  const [host, setHost] = useState(status.activeTV?.host ?? '')
   const [protocol, setProtocol] = useState<ConnectionProtocol>(defaultProto)
   const [port, setPort] = useState(String(status.activeTV?.port ?? defaultPortForProtocol(defaultProto)))
   const [logs, setLogs] = useState<DiagnosticLogEntry[]>(() => diagnosticLogger.getEntries())

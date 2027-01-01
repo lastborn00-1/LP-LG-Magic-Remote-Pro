@@ -138,8 +138,18 @@ export class WebOSConnectionManager {
     tvStorageService.setActiveTVId(tv.id)
     this.emit()
 
-    const url = buildWebSocketUrl(tv.host, tv.protocol, tv.port)
-    diagnosticLogger.log('info', 'CONN', `Connecting to ${tv.name} at ${url}`)
+    const directUrl = buildWebSocketUrl(tv.host, tv.protocol, tv.port)
+    const bridgeBase = tvStorageService.getSettings().bridgeUrl.trim().replace(/\/+$/, '')
+    const url = bridgeBase
+      ? `${bridgeBase.replace(/^http/i, 'ws')}/ws?target=${encodeURIComponent(directUrl)}`
+      : directUrl
+    diagnosticLogger.log(
+      'info',
+      'CONN',
+      bridgeBase
+        ? `Connecting to ${tv.name} via local bridge → ${directUrl}`
+        : `Connecting to ${tv.name} at ${directUrl}`,
+    )
 
     try {
       await this.socket.connect(url, TIMING.connectTimeoutMs)

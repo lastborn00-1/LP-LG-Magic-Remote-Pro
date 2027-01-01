@@ -103,11 +103,24 @@ export class WebOSPairingService {
         )
       }, TIMING.pairingTimeoutMs)
 
-      const offClose = socket.onClose(() => {
+      const offClose = socket.onClose((event) => {
         if (settled) return
         settled = true
         cleanup()
-        reject(new Error('TV closed connection during pairing.'))
+        const detail = event.reason ? ` (${event.reason})` : ''
+        if (event.code === 1008) {
+          reject(
+            new Error(
+              `TV rejected browser origin during pairing (code 1008${detail}). Recent LG webOS security updates block third-party website origins on direct browser WebSockets. Use the local bridge (npm run bridge) or a native app wrapper.`,
+            ),
+          )
+          return
+        }
+        reject(
+          new Error(
+            `TV closed connection during pairing (code ${event.code}${detail}). If using GitHub Pages, recent LG webOS firmware may reject third-party browser Origin headers — check Diagnostics log or connect via the local bridge (npm run bridge).`,
+          ),
+        )
       })
 
       const offMsg = socket.onMessage((message: SSAPMessage) => {

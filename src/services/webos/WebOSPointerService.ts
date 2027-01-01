@@ -1,5 +1,6 @@
 import type { WebOSButtonName } from '../../types/webos'
 import { diagnosticLogger } from '../../utils/logger'
+import { tvStorageService } from '../storage/TVStorageService'
 import { SSAPSocket } from '../websocket/SSAPSocket'
 import { SSAP_URIS, TIMING } from './constants'
 
@@ -27,10 +28,14 @@ export class WebOSPointerService {
     this.connectingPromise = (async () => {
       try {
         const res = await ssapSocket.request(SSAP_URIS.getPointerInputSocket)
-        const socketPath = typeof res.socketPath === 'string' ? res.socketPath : ''
-        if (!socketPath) {
+        const rawSocketPath = typeof res.socketPath === 'string' ? res.socketPath : ''
+        if (!rawSocketPath) {
           throw new Error('TV did not return a socketPath for getPointerInputSocket.')
         }
+        const bridgeBase = tvStorageService.getSettings().bridgeUrl.trim().replace(/\/+$/, '')
+        const socketPath = bridgeBase
+          ? `${bridgeBase.replace(/^http/i, 'ws')}/ws?target=${encodeURIComponent(rawSocketPath)}`
+          : rawSocketPath
 
         await new Promise<void>((resolve, reject) => {
           const ws = new WebSocket(socketPath)
