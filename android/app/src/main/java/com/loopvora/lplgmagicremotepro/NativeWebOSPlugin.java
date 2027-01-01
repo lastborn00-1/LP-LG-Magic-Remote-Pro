@@ -1,0 +1,357 @@
+package com.loopvora.lplgmagicremotepro;
+
+import android.content.Context;
+import android.net.wifi.WifiManager;
+import android.os.Build;
+import android.os.VibrationEffect;
+import android.os.Vibrator;
+import com.getcapacitor.JSArray;
+import com.getcapacitor.JSObject;
+import com.getcapacitor.Plugin;
+import com.getcapacitor.PluginCall;
+import com.getcapacitor.PluginMethod;
+import com.getcapacitor.annotation.CapacitorPlugin;
+import java.net.DatagramPacket;
+import java.net.DatagramSocket;
+import java.net.InetAddress;
+import java.net.SocketTimeoutException;
+import java.net.URI;
+import java.nio.charset.StandardCharsets;
+import java.security.SecureRandom;
+import java.security.cert.X509Certificate;
+import java.util.HashMap;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+import javax.net.ssl.SSLContext;
+import javax.net.ssl.TrustManager;
+import javax.net.ssl.X509TrustManager;
+import okhttp3.OkHttpClient;
+import okhttp3.Request;
+import okhttp3.Response;
+import okhttp3.WebSocket;
+import okhttp3.WebSocketListener;
+
+@CapacitorPlugin(name = "NativeWebOS")
+public class NativeWebOSPlugin extends Plugin {
+    private static final String SSDP_ADDR = "239.255.255.250";
+    private static final int SSDP_PORT = 1900;
+    private static final String LG_ST = "urn:lge-com:service:webos-second-screen:1";
+
+    private final Map<String, WebSocket> sockets = new ConcurrentHashMap<>();
+    private final ExecutorService executor = Executors.newCachedThreadPool();
+    private OkHttpClient plainClient;
+    private OkHttpClient lanTlsClient;
+
+    private synchronized OkHttpClient getClientForUrl(String url) {
+        if (url != null && url.toLowerCase().startsWith("wss://") && isPrivateLanUrl(url)) {
+            if (lanTlsClient == null) {
+                lanTlsClient = buildLanTlsClient();
+            }
+            return lanTlsClient;
+        }
+        if (plainClient == null) {
+            plainClient = new OkHttpClient.Builder()
+                .connectTimeout(10, TimeUnit.SECONDS)
+                .readTimeout(0, TimeUnit.MILLISECONDS)
+                .pingInterval(25, TimeUnit.SECONDS)
+                .build();
+        }
+        return plainClient;
+    }
+
+    private boolean isPrivateLanUrl(String url) {
+        try {
+            String host = new URI(url).getHost();
+            if (host == null) return false;
+            return host.equals("localhost")
+                || host.equals("127.0.0.1")
+                || host.startsWith("192.168.")
+                || host.startsWith("10.")
+                || host.matches("^172\\.(1[6-9]|2\\d|3[01])\\..*");
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    /**
+     * Builds an OkHttp client that accepts LG webOS TVs' private self-signed TLS
+     * certificate strictly on local RFC1918 LAN targets.
+     */
+    private OkHttpClient buildLanTlsClient() {
+        try {
+            TrustManager[] trustAllLan = new TrustManager[]{
+                new X509TrustManager() {
+                    @Override public void checkClientTrusted(X509Certificate[] chain, String authType) {}
+                    @Override public void checkServerTrusted(X509Certificate[] chain, String authType) {}
+                    @Override public X509Certificate[] getAcceptedIssuers() { return new X509Certificate[0]; }
+                }
+            };
+            SSLContext sslContext = SSLContext.getInstance("TLS");
+            sslContext.init(null, trustAllLan, new SecureRandom());
+            return new OkHttpClient.Builder()
+                .sslSocketFactory(sslContext.getSocketFactory(), (X509TrustManager) trustAllLan[0])
+                .hostnameVerifier((hostname, session) -> true)
+                .connectTimeout(10, TimeUnit.SECONDS)
+                .readTimeout(0, TimeUnit.MILLISECONDS)
+                .pingInterval(25, TimeUnit.SECONDS)
+                .build();
+        } catch (Exception e) {
+            return new OkHttpClient.Builder()
+                .connectTimeout(10, TimeUnit.SECONDS)
+                .readTimeout(0, TimeUnit.MILLISECONDS)
+                .build();
+        }
+    }
+
+    @PluginMethod
+    public void wsOpen(PluginCall call) {
+        String socketId = call.getString("socketId");
+        String url = call.getString("url");
+        if (socketId == null || url == null) {
+            call.reject("Missing socketId or url");
+            return;
+        }
+
+        // Close any previous socket sharing this ID
+        WebSocket old = sockets.remove(socketId);
+        if (old != null) {
+            try { old.close(1000, "Replaced"); } catch (Exception ignored) {}
+        }
+
+        // Intentionally omit browser Origin header — native apps authenticate via LG's official PROMPT flow
+        Request request = new Request.Builder()
+            .url(url)
+            .build();
+
+        OkHttpClient client = getClientForUrl(url);
+        WebSocket ws = client.newWebSocket(request, new WebSocketListener() {
+            @Override
+            public void onOpen(WebSocket webSocket, Response response) {
+                JSObject data = new JSObject();
+                data.put("socketId", socketId);
+                notifyListeners("wsOpen", data);
+            }
+
+            @Override
+            public void onMessage(WebSocket webSocket, String text) {
+                JSObject data = new JSObject();
+                data.put("socketId", socketId);
+                data.put("data", text);
+                notifyListeners("wsMessage", data);
+            }
+
+            @Override
+            public void onClosing(WebSocket webSocket, int code, String reason) {
+                webSocket.close(code, reason);
+            }
+
+            @Override
+            public void onClosed(WebSocket webSocket, int code, String reason) {
+                sockets.remove(socketId);
+                JSObject data = new JSObject();
+                data.put("socketId", socketId);
+                data.put("code", code);
+                data.put("reason", reason != null ? reason : "");
+                notifyListeners("wsClose", data);
+            }
+
+            @Override
+            public void onFailure(WebSocket webSocket, Throwable t, Response response) {
+                sockets.remove(socketId);
+                JSObject err = new JSObject();
+                err.put("socketId", socketId);
+                err.put("message", t.getMessage() != null ? t.getMessage() : "WebSocket failure");
+                notifyListeners("wsError", err);
+
+                JSObject close = new JSObject();
+                close.put("socketId", socketId);
+                close.put("code", response != null ? response.code() : 1006);
+                close.put("reason", t.getMessage() != null ? t.getMessage() : "");
+                notifyListeners("wsClose", close);
+            }
+        });
+
+        sockets.put(socketId, ws);
+        call.resolve();
+    }
+
+    @PluginMethod
+    public void wsSend(PluginCall call) {
+        String socketId = call.getString("socketId");
+        String data = call.getString("data");
+        if (socketId == null || data == null) {
+            call.reject("Missing socketId or data");
+            return;
+        }
+        WebSocket ws = sockets.get(socketId);
+        if (ws == null) {
+            call.reject("Socket not open");
+            return;
+        }
+        boolean ok = ws.send(data);
+        if (ok) {
+            call.resolve();
+        } else {
+            call.reject("Failed to queue WebSocket frame");
+        }
+    }
+
+    @PluginMethod
+    public void wsClose(PluginCall call) {
+        String socketId = call.getString("socketId");
+        int code = call.getInt("code", 1000);
+        String reason = call.getString("reason", "Client disconnect");
+        if (socketId != null) {
+            WebSocket ws = sockets.remove(socketId);
+            if (ws != null) {
+                try { ws.close(code, reason); } catch (Exception ignored) {}
+            }
+        }
+        call.resolve();
+    }
+
+    @PluginMethod
+    public void discoverTVs(PluginCall call) {
+        int timeoutMs = call.getInt("timeoutMs", 2800);
+        executor.execute(() -> {
+            WifiManager.MulticastLock lock = null;
+            DatagramSocket socket = null;
+            Map<String, JSObject> found = new HashMap<>();
+
+            try {
+                WifiManager wm = (WifiManager) getContext().getApplicationContext().getSystemService(Context.WIFI_SERVICE);
+                if (wm != null) {
+                    lock = wm.createMulticastLock("lp_lg_remote_ssdp");
+                    lock.setReferenceCounted(true);
+                    lock.acquire();
+                }
+
+                socket = new DatagramSocket();
+                socket.setSoTimeout(500);
+                String query = "M-SEARCH * HTTP/1.1\r\n"
+                    + "HOST: " + SSDP_ADDR + ":" + SSDP_PORT + "\r\n"
+                    + "MAN: \"ssdp:discover\"\r\n"
+                    + "MX: 2\r\n"
+                    + "ST: " + LG_ST + "\r\n\r\n";
+                byte[] queryBytes = query.getBytes(StandardCharsets.UTF_8);
+                InetAddress group = InetAddress.getByName(SSDP_ADDR);
+                socket.send(new DatagramPacket(queryBytes, queryBytes.length, group, SSDP_PORT));
+                // Send twice to improve Wi-Fi UDP reliability
+                socket.send(new DatagramPacket(queryBytes, queryBytes.length, group, SSDP_PORT));
+
+                long deadline = System.currentTimeMillis() + timeoutMs;
+                byte[] buf = new byte[2048];
+                Pattern serverPattern = Pattern.compile("SERVER:\\s*(.+)", Pattern.CASE_INSENSITIVE);
+                Pattern usnPattern = Pattern.compile("USN:\\s*(.+)", Pattern.CASE_INSENSITIVE);
+
+                while (System.currentTimeMillis() < deadline) {
+                    try {
+                        DatagramPacket packet = new DatagramPacket(buf, buf.length);
+                        socket.receive(packet);
+                        String text = new String(packet.getData(), 0, packet.getLength(), StandardCharsets.UTF_8);
+                        if (!text.toLowerCase().contains("lge") && !text.toLowerCase().contains("webos")) {
+                            continue;
+                        }
+                        String host = packet.getAddress().getHostAddress();
+                        if (host != null && !found.containsKey(host)) {
+                            JSObject tv = new JSObject();
+                            tv.put("host", host);
+                            tv.put("name", "LG webOS TV (" + host + ")");
+                            Matcher sm = serverPattern.matcher(text);
+                            if (sm.find()) tv.put("model", sm.group(1).trim());
+                            Matcher um = usnPattern.matcher(text);
+                            if (um.find()) tv.put("usn", um.group(1).trim());
+                            found.put(host, tv);
+                        }
+                    } catch (SocketTimeoutException ignored) {
+                        // continue listening until deadline
+                    }
+                }
+
+                JSArray list = new JSArray();
+                for (JSObject tv : found.values()) {
+                    list.put(tv);
+                }
+                JSObject res = new JSObject();
+                res.put("devices", list);
+                call.resolve(res);
+            } catch (Exception e) {
+                call.reject("SSDP discovery failed: " + e.getMessage());
+            } finally {
+                if (socket != null) {
+                    try { socket.close(); } catch (Exception ignored) {}
+                }
+                if (lock != null && lock.isHeld()) {
+                    try { lock.release(); } catch (Exception ignored) {}
+                }
+            }
+        });
+    }
+
+    @PluginMethod
+    public void sendWakeOnLan(PluginCall call) {
+        String mac = call.getString("mac");
+        String broadcast = call.getString("broadcast", "255.255.255.255");
+        if (mac == null) {
+            call.reject("Missing MAC address");
+            return;
+        }
+        executor.execute(() -> {
+            try {
+                String clean = mac.replaceAll("[^a-fA-F0-9]", "");
+                if (clean.length() != 12) {
+                    call.reject("Invalid MAC address");
+                    return;
+                }
+                byte[] macBytes = new byte[6];
+                for (int i = 0; i < 6; i++) {
+                    macBytes[i] = (byte) Integer.parseInt(clean.substring(i * 2, i * 2 + 2), 16);
+                }
+                byte[] packet = new byte[6 + 16 * 6];
+                for (int i = 0; i < 6; i++) packet[i] = (byte) 0xff;
+                for (int i = 6; i < packet.length; i += 6) {
+                    System.arraycopy(macBytes, 0, packet, i, 6);
+                }
+                try (DatagramSocket socket = new DatagramSocket()) {
+                    socket.setBroadcast(true);
+                    InetAddress addr = InetAddress.getByName(broadcast);
+                    socket.send(new DatagramPacket(packet, packet.length, addr, 9));
+                }
+                call.resolve();
+            } catch (Exception e) {
+                call.reject("Wake-on-LAN failed: " + e.getMessage());
+            }
+        });
+    }
+
+    @PluginMethod
+    public void vibrate(PluginCall call) {
+        int ms = call.getInt("ms", 12);
+        try {
+            Vibrator v = (Vibrator) getContext().getSystemService(Context.VIBRATOR_SERVICE);
+            if (v != null && v.hasVibrator()) {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    v.vibrate(VibrationEffect.createOneShot(ms, VibrationEffect.DEFAULT_AMPLITUDE));
+                } else {
+                    v.vibrate(ms);
+                }
+            }
+        } catch (Exception ignored) {}
+        call.resolve();
+    }
+
+    @Override
+    protected void handleOnDestroy() {
+        for (WebSocket ws : sockets.values()) {
+            try { ws.close(1000, "App destroyed"); } catch (Exception ignored) {}
+        }
+        sockets.clear();
+        executor.shutdownNow();
+        super.handleOnDestroy();
+    }
+}

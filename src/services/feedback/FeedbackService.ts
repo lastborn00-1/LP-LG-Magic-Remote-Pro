@@ -1,3 +1,5 @@
+import { isNativeApp, nativeVibrate } from '../native/NativeTransport'
+
 class FeedbackService {
   private audioCtx: AudioContext | null = null
   private hapticsEnabled = true
@@ -9,12 +11,16 @@ class FeedbackService {
   }
 
   tap(strength: 'light' | 'medium' | 'heavy' = 'light'): void {
-    if (this.hapticsEnabled && typeof navigator !== 'undefined' && 'vibrate' in navigator) {
+    if (this.hapticsEnabled) {
       const ms = strength === 'heavy' ? 28 : strength === 'medium' ? 16 : 9
-      try {
-        navigator.vibrate(ms)
-      } catch {
-        // Ignore browser vibration restrictions
+      if (isNativeApp()) {
+        void nativeVibrate(ms)
+      } else if (typeof navigator !== 'undefined' && 'vibrate' in navigator) {
+        try {
+          navigator.vibrate(ms)
+        } catch {
+          // Ignore browser vibration restrictions
+        }
       }
     }
 

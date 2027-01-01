@@ -1,18 +1,19 @@
 import type { WebOSButtonName } from '../../types/webos'
 import { diagnosticLogger } from '../../utils/logger'
+import { createWebOSSocket, type SocketLike } from '../native/NativeTransport'
 import { tvStorageService } from '../storage/TVStorageService'
 import { SSAPSocket } from '../websocket/SSAPSocket'
 import { SSAP_URIS, TIMING } from './constants'
 
 export class WebOSPointerService {
-  private pointerWs: WebSocket | null = null
+  private pointerWs: SocketLike | null = null
   private connectingPromise: Promise<void> | null = null
   private lastButtonAt = 0
   private lastMoveAt = 0
   private statusListeners = new Set<(connected: boolean) => void>()
 
   get isConnected(): boolean {
-    return this.pointerWs !== null && this.pointerWs.readyState === WebSocket.OPEN
+    return this.pointerWs !== null && this.pointerWs.readyState === 1
   }
 
   onStatusChange(listener: (connected: boolean) => void): () => void {
@@ -38,7 +39,7 @@ export class WebOSPointerService {
           : rawSocketPath
 
         await new Promise<void>((resolve, reject) => {
-          const ws = new WebSocket(socketPath)
+          const ws = createWebOSSocket(socketPath)
           let settled = false
           const timer = setTimeout(() => {
             if (!settled) {
@@ -91,7 +92,7 @@ export class WebOSPointerService {
     const ws = this.pointerWs
     this.pointerWs = null
     this.connectingPromise = null
-    if (ws && (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING)) {
+    if (ws && (ws.readyState === 1 || ws.readyState === 0)) {
       try {
         ws.close(1000, 'Disconnect')
       } catch {
@@ -142,7 +143,7 @@ export class WebOSPointerService {
   }
 
   private sendFrame(frame: string, logLabel?: string, quiet = false): void {
-    if (!this.pointerWs || this.pointerWs.readyState !== WebSocket.OPEN) {
+    if (!this.pointerWs || this.pointerWs.readyState !== 1) {
       throw new Error('Pointer socket is not connected')
     }
     this.pointerWs.send(frame)

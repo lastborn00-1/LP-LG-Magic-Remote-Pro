@@ -24,6 +24,7 @@ import { useEffect, useRef, useState } from 'react'
 import { useTV } from '../../app/TVContext'
 import { useHoldRepeat } from '../../hooks/useHoldRepeat'
 import { bridgeClientService } from '../../services/bridge/BridgeClientService'
+import { isNativeApp, nativeSendWakeOnLan } from '../../services/native/NativeTransport'
 import { feedbackService } from '../../services/feedback/FeedbackService'
 import { webosManager } from '../../services/webos/WebOSConnectionManager'
 
@@ -135,6 +136,13 @@ export function FullRemote() {
   const handlePowerButton = () => {
     if (status.connectionState !== 'connected') {
       const mac = status.activeTV?.deviceInfo?.wifiMac || status.activeTV?.deviceInfo?.wiredMac
+      if (isNativeApp() && mac) {
+        feedbackService.tap('heavy')
+        void nativeSendWakeOnLan(mac)
+          .then(() => showBanner('Wake-on-LAN magic packet sent to TV'))
+          .catch((err) => showBanner(err instanceof Error ? err.message : String(err)))
+        return
+      }
       if (settings.bridgeUrl && mac) {
         feedbackService.tap('heavy')
         void bridgeClientService
@@ -144,7 +152,9 @@ export function FullRemote() {
         return
       }
       showBanner(
-        'TV is off/disconnected. For true Power-On, enable Wake-on-LAN via optional local bridge in Settings.',
+        isNativeApp()
+          ? 'Connect once while TV is on to learn its MAC address for Wake-on-LAN.'
+          : 'TV is off/disconnected. For true Power-On, use the Android app or local bridge.',
       )
       return
     }

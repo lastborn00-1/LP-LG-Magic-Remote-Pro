@@ -3,6 +3,7 @@ import { AlertTriangle, ExternalLink, Info, Plus, Radar, Trash2, Wifi } from 'lu
 import { useTV } from '../../app/TVContext'
 import { ModalDialog } from '../../components/ModalDialog'
 import { bridgeClientService } from '../../services/bridge/BridgeClientService'
+import { isNativeApp, nativeDiscoverTVs } from '../../services/native/NativeTransport'
 import { webosDiscoveryService } from '../../services/webos/WebOSDiscoveryService'
 import type { ConnectionProtocol, DiscoveredTV } from '../../types/webos'
 import { defaultPortForProtocol, isMixedContentRisk, isValidHost } from '../../utils/network'
@@ -19,8 +20,13 @@ export function AddTVModal() {
     forgetTV,
   } = useTV()
 
+  const native = isNativeApp()
   const defaultProto: ConnectionProtocol =
-    typeof window !== 'undefined' && window.location.protocol === 'https:' ? 'wss' : 'ws'
+    native
+      ? 'wss'
+      : typeof window !== 'undefined' && window.location.protocol === 'https:'
+        ? 'wss'
+        : 'ws'
 
   const [name, setName] = useState('')
   const [host, setHost] = useState('')
@@ -33,8 +39,8 @@ export function AddTVModal() {
   const [error, setError] = useState<string | null>(null)
 
   const discoveryInfo = webosDiscoveryService.getCapabilities()
-  const mixedContent = isMixedContentRisk(protocol)
-  const isHttpsPage = typeof window !== 'undefined' && window.location.protocol === 'https:'
+  const mixedContent = !native && isMixedContentRisk(protocol)
+  const isHttpsPage = !native && typeof window !== 'undefined' && window.location.protocol === 'https:'
 
   const handleProtocolChange = (next: ConnectionProtocol) => {
     setProtocol(next)
@@ -45,10 +51,12 @@ export function AddTVModal() {
     setError(null)
     setDiscovering(true)
     try {
-      const devices = await bridgeClientService.discoverTVs(settings.bridgeUrl)
+      const devices = native
+        ? await nativeDiscoverTVs(3000)
+        : await bridgeClientService.discoverTVs(settings.bridgeUrl)
       setDiscovered(devices)
       if (devices.length === 0) {
-        setError('No LG webOS TVs responded to SSDP discovery. Ensure TV is powered on.')
+        setError('No LG webOS TVs responded to Wi-Fi scan. Make sure the TV is ON and on the same Wi-Fi.')
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err))
@@ -75,6 +83,17 @@ export function AddTVModal() {
       await addAndConnectTV({ name, host: cleanedHost, protocol, port: parsedPort })
       setName('')
     } catch (err) {
+      // On native Android, automatically try plaintext ws://3000 if wss://3001 failed
+      if (native && protocol === 'wss') {
+        try {
+          await addAndConnectTV({ name, host: cleanedHost, protocol: 'ws', port: 3000 })
+          setName('')
+          return
+        } catch (fallbackErr) {
+          setError(fallbackErr instanceof Error ? fallbackErr.message : String(fallbackErr))
+          return
+        }
+      }
       setError(err instanceof Error ? err.message : String(err))
     } finally {
       setSubmitting(false)
@@ -85,7 +104,11 @@ export function AddTVModal() {
     <ModalDialog
       open={addTVModalOpen}
       title="Connect LG webOS TV"
-      subtitle="Just enter your TV's Wi-Fi IP address — port is selected automatically."
+      subtitle={
+        native
+          ? 'Scan your Wi-Fi or enter your LG TV IP address directly — zero ads, no browser limits.'
+          : "Just enter your TV's Wi-Fi IP address — port is selected automatically."
+      }
       onClose={() => setAddTVModalOpen(false)}
     >
       {savedTVs.length > 0 && (
@@ -140,16 +163,21 @@ export function AddTVModal() {
         </div>
       )}
 
-      {settings.bridgeUrl && (
+      {(native || settings.bridgeUrl) && (
         <div className="mb-3 space-y-2">
           <button
+            id="btn-scan-wifi"
             type="button"
             disabled={discovering}
             onClick={() => void handleDiscover()}
-            className="hw-key flex w-full items-center justify-center gap-2 rounded-xl px-3 py-2 text-xs font-semibold"
+            className="hw-key flex w-full items-center justify-center gap-2 rounded-xl px-3 py-2.5 text-xs font-semibold text-white"
           >
             <Radar className={`h-4 w-4 text-[var(--accent)] ${discovering ? 'animate-spin' : ''}`} />
-            {discovering ? 'Scanning LAN via Bridge…' : 'Auto-Discover TVs (SSDP Bridge)'}
+            {discovering
+              ? 'Scanning Wi-Fi for LG TVs…'
+              : native
+                ? 'Scan Wi-Fi for LG TVs'
+                : 'Auto-Discover TVs (SSDP Bridge)'}
           </button>
           {discovered.length > 0 && (
             <div className="space-y-1">
@@ -295,10 +323,12 @@ export function AddTVModal() {
           </div>
         )}
 
-        <div className="flex items-start gap-2 rounded-xl border border-white/[0.06] bg-white/[0.02] p-2.5 text-[10px] leading-relaxed text-[var(--text-muted)]">
-          <Info className="mt-0.5 h-3.5 w-3.5 shrink-0" />
-          <span>{discoveryInfo.reason}</span>
-        </div>
+        {!native && (
+          <div className="flex items-start gap-2 rounded-xl border border-white/[0.06] bg-white/[0.02] p-2.5 text-[10px] leading-relaxed text-[var(--text-muted)]">
+            <Info className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+            <span>{discoveryInfo.reason}</span>
+          </div>
+        )}
 
         {error && (
           <div role="alert" className="rounded-xl border border-rose-500/35 bg-rose-500/10 px-3 py-2 text-xs leading-relaxed text-rose-200">

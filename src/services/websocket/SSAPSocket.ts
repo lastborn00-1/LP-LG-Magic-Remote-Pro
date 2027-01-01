@@ -1,5 +1,6 @@
 import type { SSAPMessage } from '../../types/webos'
 import { diagnosticLogger } from '../../utils/logger'
+import { createWebOSSocket, isNativeApp, type SocketLike } from '../native/NativeTransport'
 import { TIMING } from '../webos/constants'
 
 interface PendingRequest {
@@ -10,7 +11,7 @@ interface PendingRequest {
 }
 
 type MessageHandler = (message: SSAPMessage) => void
-type CloseHandler = (event: CloseEvent) => void
+type CloseHandler = (event: { code: number; reason: string }) => void
 
 export class SSAPError extends Error {
   readonly code?: string
@@ -25,7 +26,7 @@ export class SSAPError extends Error {
 }
 
 export class SSAPSocket {
-  private ws: WebSocket | null = null
+  private ws: SocketLike | null = null
   private requestCounter = 0
   private pending = new Map<string, PendingRequest>()
   private subscriptions = new Map<string, (payload: Record<string, unknown>) => void>()
@@ -34,7 +35,7 @@ export class SSAPSocket {
   private lastLatencyMs: number | null = null
 
   get isOpen(): boolean {
-    return this.ws !== null && this.ws.readyState === WebSocket.OPEN
+    return this.ws !== null && this.ws.readyState === 1
   }
 
   get latencyMs(): number | null {
@@ -46,7 +47,7 @@ export class SSAPSocket {
 
     return new Promise((resolve, reject) => {
       let settled = false
-      const ws = new WebSocket(url)
+      const ws = createWebOSSocket(url)
       this.ws = ws
 
       const timer = setTimeout(() => {
@@ -75,13 +76,17 @@ export class SSAPSocket {
           settled = true
           clearTimeout(timer)
           diagnosticLogger.log('error', 'WS', `WebSocket handshake failed: ${url}`)
-          const isHttpsOrigin = typeof window !== 'undefined' && window.location.protocol === 'https:'
+          const isHttpsOrigin =
+            !isNativeApp() &&
+            typeof window !== 'undefined' &&
+            window.location.protocol === 'https:'
           const httpCertUrl = url.replace(/^wss:/i, 'https:')
-          const reason =
-            url.startsWith('ws:') && isHttpsOrigin
-              ? `Blocked by browser HTTPS Mixed Content policy (${url}). Switch to wss:// (port 3001) on GitHub Pages, or open this app over local HTTP.`
+          const reason = isNativeApp()
+            ? `Unable to connect to ${url}. Ensure the TV is on, on the same Wi-Fi, and LG Connect Apps is enabled.`
+            : url.startsWith('ws:') && isHttpsOrigin
+              ? `Blocked by browser HTTPS Mixed Content policy (${url}). Switch to wss:// (port 3001) on GitHub Pages, or use the Android app / local HTTP.`
               : url.startsWith('wss:')
-                ? `WSS handshake failed for ${url}. First open ${httpCertUrl} in a new browser tab and tap "Advanced → Proceed" to trust the TV's self-signed certificate, and confirm LG Connect Apps is On. (Some older 2020 webOS 5.x firmware only accepts port 3000 over local HTTP.)`
+                ? `WSS handshake failed for ${url}. First open ${httpCertUrl} in a new browser tab and tap "Advanced → Proceed" to trust the TV's self-signed certificate, and confirm LG Connect Apps is On.`
                 : `Unable to connect to ${url}. Ensure the TV is on, on the same Wi-Fi, and LG Connect Apps is enabled.`
           reject(new Error(reason))
         }
@@ -113,7 +118,7 @@ export class SSAPSocket {
     this.ws = null
     this.rejectAllPending(new Error('Disconnected by user'))
     this.subscriptions.clear()
-    if (ws && (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING)) {
+    if (ws && (ws.readyState === 1 || ws.readyState === 0)) {
       try {
         ws.close(1000, 'Client disconnect')
       } catch {
