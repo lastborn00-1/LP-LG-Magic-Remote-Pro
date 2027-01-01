@@ -25,6 +25,40 @@
 
         </activity>
 
+        <!-- Action Receiver for Notification Mini Remote & Home Screen Widget -->
+        <receiver
+            android:name=".RemoteActionReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="com.loopvora.lplgmagicremotepro.ACTION_REMOTE" />
+            </intent-filter>
+        </receiver>
+
+        <!-- Android Quick Settings Tile -->
+        <service
+            android:name=".RemoteQuickTileService"
+            android:icon="@mipmap/ic_launcher"
+            android:label="LP LG Mute"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+        </service>
+
+        <!-- Android Home Screen Widget -->
+        <receiver
+            android:name=".RemoteWidgetProvider"
+            android:label="LP LG Remote"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/remote_widget_info" />
+        </receiver>
+
         <provider
             android:name="androidx.core.content.FileProvider"
             android:authorities="${applicationId}.fileprovider"
@@ -36,10 +70,11 @@
         </provider>
     </application>
 
-    <!-- Local Wi-Fi SSAP, SSDP Multicast Discovery, Wake-on-LAN & Haptics -->
+    <!-- Local Wi-Fi SSAP, SSDP Multicast Discovery, Wake-on-LAN, Haptics & Notifications -->
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
     <uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE" />
     <uses-permission android:name="android.permission.VIBRATE" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 </manifest>

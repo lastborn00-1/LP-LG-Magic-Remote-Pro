@@ -13,6 +13,7 @@ import {
   XCircle,
 } from 'lucide-react'
 import { useTV } from '../app/TVContext'
+import { AppBadge } from '../features/applications/AppBadge'
 import { webosManager } from '../services/webos/WebOSConnectionManager'
 import { WELL_KNOWN_APP_IDS } from '../services/webos/constants'
 import { createId } from '../utils/network'
@@ -266,20 +267,7 @@ export function AppsPage() {
                   >
                     <div className="mb-2.5 flex items-center justify-between gap-2">
                       <div className="flex h-11 w-11 shrink-0 items-center justify-center overflow-hidden rounded-xl border border-white/10 bg-black/40">
-                        {app.icon ? (
-                          <img
-                            src={app.icon}
-                            alt=""
-                            className="h-full w-full object-cover"
-                            onError={(e) => {
-                              e.currentTarget.style.display = 'none'
-                            }}
-                          />
-                        ) : (
-                          <span className="text-sm font-bold text-zinc-300">
-                            {app.title.slice(0, 2).toUpperCase()}
-                          </span>
-                        )}
+                        <AppBadge appId={app.id} title={app.title} iconUrl={app.icon} />
                       </div>
                       <button
                         type="button"

@@ -256,7 +256,12 @@ export function SettingsPage({ onOpenDiagnostics }: SettingsPageProps) {
         <div className="space-y-3 text-xs">
           {(
             [
+              { key: 'autoConnectOnLaunch', label: 'Auto-Connect to Last TV on App Launch' },
+              { key: 'hardwareVolumeKeys', label: 'Phone Volume Buttons Control TV (Android)' },
+              { key: 'notificationRemote', label: 'Lock-Screen / Notification Mini Remote (Android)' },
+              { key: 'compactRemoteMode', label: 'Compact Remote (Hide 0–9 Keypad)' },
               { key: 'haptics', label: 'Haptic Feedback (vibration)' },
+              { key: 'scrollHaptics', label: 'Magic Wheel Scroll Haptic Ticks' },
               { key: 'buttonSound', label: 'Tactile Button Sound' },
               { key: 'keepScreenAwake', label: 'Keep Phone Screen Awake (Wake Lock)' },
               { key: 'autoReconnect', label: 'Auto-Reconnect on Drop / Unlock' },

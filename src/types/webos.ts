@@ -165,10 +165,15 @@ export interface PointerSettings {
 
 export interface AppSettings {
   haptics: boolean
+  scrollHaptics: boolean
   buttonSound: boolean
   keepScreenAwake: boolean
+  autoConnectOnLaunch: boolean
   autoReconnect: boolean
   reconnectIntervalMs: number
+  hardwareVolumeKeys: boolean
+  notificationRemote: boolean
+  compactRemoteMode: boolean
   autoSwitchKeyboard: boolean
   keyboardHistoryEnabled: boolean
   desktopShortcuts: boolean

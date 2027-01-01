@@ -1,13 +1,26 @@
 import { Capacitor, registerPlugin, type PluginListenerHandle } from '@capacitor/core'
 import type { DiscoveredTV } from '../../types/webos'
 
+export type NativeHardwareKey = 'VOLUME_UP' | 'VOLUME_DOWN'
+export type NativeRemoteAction = 'play_pause' | 'vol_up' | 'vol_down' | 'mute' | 'power'
+
 interface NativeWebOSPluginInterface {
   wsOpen(options: { socketId: string; url: string }): Promise<void>
   wsSend(options: { socketId: string; data: string }): Promise<void>
   wsClose(options: { socketId: string; code?: number; reason?: string }): Promise<void>
   discoverTVs(options?: { timeoutMs?: number }): Promise<{ devices: DiscoveredTV[] }>
-  sendWakeOnLan(options: { mac: string; broadcast?: string }): Promise<void>
+  sendWakeOnLan(options: { mac: string; broadcast?: string; host?: string }): Promise<void>
   vibrate(options: { ms: number }): Promise<void>
+  setHardwareVolumeKeys(options: { enabled: boolean }): Promise<void>
+  updateNotificationRemote(options: {
+    enabled: boolean
+    tvName: string
+    connected: boolean
+    muted: boolean
+    volume?: number
+    mac?: string
+    host?: string
+  }): Promise<void>
   addListener(
     eventName: 'wsOpen',
     listener: (data: { socketId: string }) => void,
@@ -23,6 +36,14 @@ interface NativeWebOSPluginInterface {
   addListener(
     eventName: 'wsClose',
     listener: (data: { socketId: string; code: number; reason: string }) => void,
+  ): Promise<PluginListenerHandle>
+  addListener(
+    eventName: 'hardwareKey',
+    listener: (data: { key: NativeHardwareKey }) => void,
+  ): Promise<PluginListenerHandle>
+  addListener(
+    eventName: 'remoteAction',
+    listener: (data: { action: NativeRemoteAction }) => void,
   ): Promise<PluginListenerHandle>
 }
 
@@ -144,15 +165,54 @@ export async function nativeDiscoverTVs(timeoutMs = 2800): Promise<DiscoveredTV[
 
 export async function nativeSendWakeOnLan(
   mac: string,
+  host?: string,
   broadcast = '255.255.255.255',
 ): Promise<void> {
   if (!isNativeApp()) {
     throw new Error('Native Wake-on-LAN is only available in the Android app.')
   }
-  await NativeWebOS.sendWakeOnLan({ mac, broadcast })
+  await NativeWebOS.sendWakeOnLan({ mac, host, broadcast })
 }
 
 export async function nativeVibrate(ms: number): Promise<void> {
   if (!isNativeApp()) return
   await NativeWebOS.vibrate({ ms }).catch(() => undefined)
+}
+
+export async function nativeSetHardwareVolumeKeys(enabled: boolean): Promise<void> {
+  if (!isNativeApp()) return
+  await NativeWebOS.setHardwareVolumeKeys({ enabled }).catch(() => undefined)
+}
+
+export async function nativeUpdateNotificationRemote(options: {
+  enabled: boolean
+  tvName: string
+  connected: boolean
+  muted: boolean
+  volume?: number
+  mac?: string
+  host?: string
+}): Promise<void> {
+  if (!isNativeApp()) return
+  await NativeWebOS.updateNotificationRemote(options).catch(() => undefined)
+}
+
+export async function nativeSubscribeHardwareKey(
+  handler: (key: NativeHardwareKey) => void,
+): Promise<() => void> {
+  if (!isNativeApp()) return () => undefined
+  const handle = await NativeWebOS.addListener('hardwareKey', (e) => handler(e.key))
+  return () => {
+    void handle.remove().catch(() => undefined)
+  }
+}
+
+export async function nativeSubscribeRemoteAction(
+  handler: (action: NativeRemoteAction) => void,
+): Promise<() => void> {
+  if (!isNativeApp()) return () => undefined
+  const handle = await NativeWebOS.addListener('remoteAction', (e) => handler(e.action))
+  return () => {
+    void handle.remove().catch(() => undefined)
+  }
 }

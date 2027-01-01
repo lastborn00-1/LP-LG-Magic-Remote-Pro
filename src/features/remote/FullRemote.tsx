@@ -59,6 +59,7 @@ export function FullRemote() {
   const {
     status,
     settings,
+    updateSettings,
     sendButton,
     sendAction,
     volumeUpSafe,
@@ -138,8 +139,8 @@ export function FullRemote() {
       const mac = status.activeTV?.deviceInfo?.wifiMac || status.activeTV?.deviceInfo?.wiredMac
       if (isNativeApp() && mac) {
         feedbackService.tap('heavy')
-        void nativeSendWakeOnLan(mac)
-          .then(() => showBanner('Wake-on-LAN magic packet sent to TV'))
+        void nativeSendWakeOnLan(mac, status.activeTV?.host)
+          .then(() => showBanner('Wake-on-LAN magic packets sent (ports 7 & 9)'))
           .catch((err) => showBanner(err instanceof Error ? err.message : String(err)))
         return
       }
@@ -173,7 +174,7 @@ export function FullRemote() {
   }
 
   const handleWheelScroll = (direction: 'up' | 'down') => {
-    feedbackService.tap('light')
+    feedbackService.tick()
     setWheelHint(direction)
     setTimeout(() => setWheelHint(null), 220)
     const sign = settings.pointer.invertScroll ? -1 : 1
@@ -194,14 +195,14 @@ export function FullRemote() {
   return (
     <div className="remote-chassis mx-auto w-full max-w-[392px] rounded-[2.4rem] px-4 py-5 sm:px-5 sm:py-6">
       {/* Power Row */}
-      <div className="mb-3.5 flex items-center justify-between px-1">
+      <div className="mb-3 flex items-center justify-between px-1">
         <div className="flex items-center gap-2">
           <button
             id="btn-power-tv"
             type="button"
             onClick={handlePowerButton}
             aria-label="TV Power"
-            title="Turn off TV (or Wake-on-LAN via local bridge)"
+            title="Turn off TV (or Wake-on-LAN)"
             className="hw-key hw-key-power flex h-11 w-11 items-center justify-center rounded-full"
           >
             <Power className="h-5 w-5" />
@@ -247,6 +248,21 @@ export function FullRemote() {
         </button>
       </div>
 
+      {/* Compact / Full Keypad Toggle */}
+      <div className="mb-3 flex justify-center">
+        <button
+          id="btn-toggle-compact"
+          type="button"
+          onClick={() => {
+            feedbackService.tap('light')
+            updateSettings((prev) => ({ ...prev, compactRemoteMode: !prev.compactRemoteMode }))
+          }}
+          className="rounded-full border border-white/10 bg-white/[0.04] px-3 py-1 text-[10px] font-semibold tracking-wide text-[var(--text-secondary)] transition hover:bg-white/[0.08] hover:text-white"
+        >
+          {settings.compactRemoteMode ? 'Show 0–9 Keypad (Full)' : 'Compact Mode (Hide 0–9)'}
+        </button>
+      </div>
+
       {stbInfoOpen && (
         <div className="mb-3 rounded-xl border border-amber-500/25 bg-amber-500/10 px-3 py-2 text-[10.5px] leading-snug text-amber-200">
           Set-top box power on the physical Magic Remote uses infrared (IR) Universal Control.
@@ -268,7 +284,8 @@ export function FullRemote() {
         </div>
       )}
 
-      {/* Numeric Keypad */}
+      {/* Numeric Keypad (collapsible in Compact Mode) */}
+      {!settings.compactRemoteMode && (
       <div className="mb-3 grid grid-cols-3 gap-1.5">
         {digits.map((digit) => {
           const hasQA = Boolean(settings.quickAccess[digit])
@@ -319,6 +336,7 @@ export function FullRemote() {
           <MoreHorizontal className="h-4 w-4" />
         </button>
       </div>
+      )}
 
       {/* Quick Utility Strip */}
       <div className="mb-3 grid grid-cols-4 gap-1.5">

@@ -54,10 +54,15 @@ export const DEFAULT_MACROS: TVMacro[] = [
 
 export const DEFAULT_SETTINGS: AppSettings = {
   haptics: true,
+  scrollHaptics: true,
   buttonSound: false,
   keepScreenAwake: false,
+  autoConnectOnLaunch: true,
   autoReconnect: true,
   reconnectIntervalMs: 3500,
+  hardwareVolumeKeys: true,
+  notificationRemote: true,
+  compactRemoteMode: false,
   autoSwitchKeyboard: false,
   keyboardHistoryEnabled: true,
   desktopShortcuts: true,

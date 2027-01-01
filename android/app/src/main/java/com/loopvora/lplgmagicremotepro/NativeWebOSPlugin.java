@@ -1,6 +1,7 @@
 package com.loopvora.lplgmagicremotepro;
 
 import android.content.Context;
+import android.content.SharedPreferences;
 import android.net.wifi.WifiManager;
 import android.os.Build;
 import android.os.VibrationEffect;
@@ -19,7 +20,9 @@ import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.security.SecureRandom;
 import java.security.cert.X509Certificate;
+import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
@@ -42,10 +45,83 @@ public class NativeWebOSPlugin extends Plugin {
     private static final int SSDP_PORT = 1900;
     private static final String LG_ST = "urn:lge-com:service:webos-second-screen:1";
 
+    private static volatile NativeWebOSPlugin instance;
+    public static volatile boolean hardwareVolumeKeysEnabled = true;
+
     private final Map<String, WebSocket> sockets = new ConcurrentHashMap<>();
     private final ExecutorService executor = Executors.newCachedThreadPool();
     private OkHttpClient plainClient;
     private OkHttpClient lanTlsClient;
+
+    @Override
+    public void load() {
+        super.load();
+        instance = this;
+    }
+
+    public static boolean hasActiveBridge() {
+        return instance != null;
+    }
+
+    public static void dispatchHardwareKey(String key) {
+        NativeWebOSPlugin inst = instance;
+        if (inst == null) return;
+        JSObject data = new JSObject();
+        data.put("key", key);
+        inst.notifyListeners("hardwareKey", data);
+    }
+
+    public static boolean dispatchRemoteAction(String action) {
+        NativeWebOSPlugin inst = instance;
+        if (inst == null) return false;
+        JSObject data = new JSObject();
+        data.put("action", action);
+        inst.notifyListeners("remoteAction", data);
+        return true;
+    }
+
+    /**
+     * Blasts 3 repeated Wake-on-LAN magic packets to both global broadcast (255.255.255.255)
+     * and the TV's subnet broadcast (e.g. 192.168.1.255) on UDP ports 9 and 7.
+     */
+    public static void blastWakeOnLan(String mac, String host, String fallbackBroadcast) throws Exception {
+        String clean = mac.replaceAll("[^a-fA-F0-9]", "");
+        if (clean.length() != 12) {
+            throw new IllegalArgumentException("Invalid MAC address");
+        }
+        byte[] macBytes = new byte[6];
+        for (int i = 0; i < 6; i++) {
+            macBytes[i] = (byte) Integer.parseInt(clean.substring(i * 2, i * 2 + 2), 16);
+        }
+        byte[] packet = new byte[6 + 16 * 6];
+        for (int i = 0; i < 6; i++) packet[i] = (byte) 0xff;
+        for (int i = 6; i < packet.length; i += 6) {
+            System.arraycopy(macBytes, 0, packet, i, 6);
+        }
+
+        List<String> targets = new ArrayList<>();
+        targets.add(fallbackBroadcast != null && !fallbackBroadcast.isEmpty() ? fallbackBroadcast : "255.255.255.255");
+        if (host != null && host.matches("^\\d+\\.\\d+\\.\\d+\\.\\d+$")) {
+            String subnet = host.substring(0, host.lastIndexOf('.')) + ".255";
+            if (!targets.contains(subnet)) targets.add(subnet);
+        }
+        int[] ports = new int[]{9, 7};
+
+        try (DatagramSocket socket = new DatagramSocket()) {
+            socket.setBroadcast(true);
+            for (int round = 0; round < 3; round++) {
+                for (String target : targets) {
+                    InetAddress addr = InetAddress.getByName(target);
+                    for (int port : ports) {
+                        socket.send(new DatagramPacket(packet, packet.length, addr, port));
+                    }
+                }
+                if (round < 2) {
+                    Thread.sleep(90);
+                }
+            }
+        }
+    }
 
     private synchronized OkHttpClient getClientForUrl(String url) {
         if (url != null && url.toLowerCase().startsWith("wss://") && isPrivateLanUrl(url)) {
@@ -78,10 +154,6 @@ public class NativeWebOSPlugin extends Plugin {
         }
     }
 
-    /**
-     * Builds an OkHttp client that accepts LG webOS TVs' private self-signed TLS
-     * certificate strictly on local RFC1918 LAN targets.
-     */
     private OkHttpClient buildLanTlsClient() {
         try {
             TrustManager[] trustAllLan = new TrustManager[]{
@@ -109,6 +181,33 @@ public class NativeWebOSPlugin extends Plugin {
     }
 
     @PluginMethod
+    public void setHardwareVolumeKeys(PluginCall call) {
+        hardwareVolumeKeysEnabled = call.getBoolean("enabled", true);
+        call.resolve();
+    }
+
+    @PluginMethod
+    public void updateNotificationRemote(PluginCall call) {
+        boolean enabled = call.getBoolean("enabled", false);
+        String tvName = call.getString("tvName", "LP LG Remote");
+        boolean connected = call.getBoolean("connected", false);
+        boolean muted = call.getBoolean("muted", false);
+        int volume = call.getInt("volume", 0);
+        String mac = call.getString("mac", "");
+        String host = call.getString("host", "");
+
+        SharedPreferences prefs = getContext().getSharedPreferences(NotificationHelper.PREFS_NAME, Context.MODE_PRIVATE);
+        prefs.edit()
+            .putString("tvName", tvName)
+            .putString("mac", mac != null ? mac : "")
+            .putString("host", host != null ? host : "")
+            .apply();
+
+        NotificationHelper.update(getContext(), enabled, tvName, connected, muted, volume);
+        call.resolve();
+    }
+
+    @PluginMethod
     public void wsOpen(PluginCall call) {
         String socketId = call.getString("socketId");
         String url = call.getString("url");
@@ -117,17 +216,12 @@ public class NativeWebOSPlugin extends Plugin {
             return;
         }
 
-        // Close any previous socket sharing this ID
         WebSocket old = sockets.remove(socketId);
         if (old != null) {
             try { old.close(1000, "Replaced"); } catch (Exception ignored) {}
         }
 
-        // Intentionally omit browser Origin header — native apps authenticate via LG's official PROMPT flow
-        Request request = new Request.Builder()
-            .url(url)
-            .build();
-
+        Request request = new Request.Builder().url(url).build();
         OkHttpClient client = getClientForUrl(url);
         WebSocket ws = client.newWebSocket(request, new WebSocketListener() {
             @Override
@@ -193,12 +287,8 @@ public class NativeWebOSPlugin extends Plugin {
             call.reject("Socket not open");
             return;
         }
-        boolean ok = ws.send(data);
-        if (ok) {
-            call.resolve();
-        } else {
-            call.reject("Failed to queue WebSocket frame");
-        }
+        if (ws.send(data)) call.resolve();
+        else call.reject("Failed to queue WebSocket frame");
     }
 
     @PluginMethod
@@ -241,7 +331,6 @@ public class NativeWebOSPlugin extends Plugin {
                 byte[] queryBytes = query.getBytes(StandardCharsets.UTF_8);
                 InetAddress group = InetAddress.getByName(SSDP_ADDR);
                 socket.send(new DatagramPacket(queryBytes, queryBytes.length, group, SSDP_PORT));
-                // Send twice to improve Wi-Fi UDP reliability
                 socket.send(new DatagramPacket(queryBytes, queryBytes.length, group, SSDP_PORT));
 
                 long deadline = System.currentTimeMillis() + timeoutMs;
@@ -268,27 +357,19 @@ public class NativeWebOSPlugin extends Plugin {
                             if (um.find()) tv.put("usn", um.group(1).trim());
                             found.put(host, tv);
                         }
-                    } catch (SocketTimeoutException ignored) {
-                        // continue listening until deadline
-                    }
+                    } catch (SocketTimeoutException ignored) {}
                 }
 
                 JSArray list = new JSArray();
-                for (JSObject tv : found.values()) {
-                    list.put(tv);
-                }
+                for (JSObject tv : found.values()) list.put(tv);
                 JSObject res = new JSObject();
                 res.put("devices", list);
                 call.resolve(res);
             } catch (Exception e) {
                 call.reject("SSDP discovery failed: " + e.getMessage());
             } finally {
-                if (socket != null) {
-                    try { socket.close(); } catch (Exception ignored) {}
-                }
-                if (lock != null && lock.isHeld()) {
-                    try { lock.release(); } catch (Exception ignored) {}
-                }
+                if (socket != null) try { socket.close(); } catch (Exception ignored) {}
+                if (lock != null && lock.isHeld()) try { lock.release(); } catch (Exception ignored) {}
             }
         });
     }
@@ -296,6 +377,7 @@ public class NativeWebOSPlugin extends Plugin {
     @PluginMethod
     public void sendWakeOnLan(PluginCall call) {
         String mac = call.getString("mac");
+        String host = call.getString("host");
         String broadcast = call.getString("broadcast", "255.255.255.255");
         if (mac == null) {
             call.reject("Missing MAC address");
@@ -303,25 +385,7 @@ public class NativeWebOSPlugin extends Plugin {
         }
         executor.execute(() -> {
             try {
-                String clean = mac.replaceAll("[^a-fA-F0-9]", "");
-                if (clean.length() != 12) {
-                    call.reject("Invalid MAC address");
-                    return;
-                }
-                byte[] macBytes = new byte[6];
-                for (int i = 0; i < 6; i++) {
-                    macBytes[i] = (byte) Integer.parseInt(clean.substring(i * 2, i * 2 + 2), 16);
-                }
-                byte[] packet = new byte[6 + 16 * 6];
-                for (int i = 0; i < 6; i++) packet[i] = (byte) 0xff;
-                for (int i = 6; i < packet.length; i += 6) {
-                    System.arraycopy(macBytes, 0, packet, i, 6);
-                }
-                try (DatagramSocket socket = new DatagramSocket()) {
-                    socket.setBroadcast(true);
-                    InetAddress addr = InetAddress.getByName(broadcast);
-                    socket.send(new DatagramPacket(packet, packet.length, addr, 9));
-                }
+                blastWakeOnLan(mac, host, broadcast);
                 call.resolve();
             } catch (Exception e) {
                 call.reject("Wake-on-LAN failed: " + e.getMessage());
@@ -347,6 +411,7 @@ public class NativeWebOSPlugin extends Plugin {
 
     @Override
     protected void handleOnDestroy() {
+        if (instance == this) instance = null;
         for (WebSocket ws : sockets.values()) {
             try { ws.close(1000, "App destroyed"); } catch (Exception ignored) {}
         }

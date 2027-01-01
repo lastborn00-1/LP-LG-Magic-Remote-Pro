@@ -1,6 +1,14 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
 import { useWakeLock } from '../hooks/useWakeLock'
 import { feedbackService } from '../services/feedback/FeedbackService'
+import {
+  isNativeApp,
+  nativeSendWakeOnLan,
+  nativeSetHardwareVolumeKeys,
+  nativeSubscribeHardwareKey,
+  nativeSubscribeRemoteAction,
+  nativeUpdateNotificationRemote,
+} from '../services/native/NativeTransport'
 import { tvStorageService } from '../services/storage/TVStorageService'
 import { webosManager } from '../services/webos/WebOSConnectionManager'
 import { webosDiscoveryService } from '../services/webos/WebOSDiscoveryService'
@@ -158,10 +166,48 @@ export function TVProvider({ children }: { children: React.ReactNode }) {
   }, [toastMessage])
 
   useEffect(() => {
-    feedbackService.configure({ haptics: settings.haptics, buttonSound: settings.buttonSound })
+    feedbackService.configure({
+      haptics: settings.haptics,
+      scrollHaptics: settings.scrollHaptics,
+      buttonSound: settings.buttonSound,
+    })
     document.documentElement.dataset.accent = settings.accent
     document.documentElement.dataset.theme = settings.theme
+    if (isNativeApp()) {
+      void nativeSetHardwareVolumeKeys(settings.hardwareVolumeKeys)
+    }
   }, [settings])
+
+  // Auto-connect once on launch to the last paired TV
+  const autoConnectRanRef = useRef(false)
+  useEffect(() => {
+    if (autoConnectRanRef.current) return
+    autoConnectRanRef.current = true
+    if (!settings.autoConnectOnLaunch) return
+    const saved = tvStorageService.getSavedTVs()
+    const preferredId = tvStorageService.getActiveTVId()
+    const target =
+      (preferredId ? saved.find((t) => t.id === preferredId && t.clientKey) : undefined) ??
+      saved.find((t) => t.clientKey)
+    if (target) {
+      void webosManager.connect(target).catch(() => undefined)
+    }
+  }, [settings.autoConnectOnLaunch])
+
+  // Sync Android lock-screen / notification mini-remote and widget state
+  useEffect(() => {
+    if (!isNativeApp()) return
+    const tv = savedTVs.find((t) => t.id === status.activeTV?.id) ?? status.activeTV
+    void nativeUpdateNotificationRemote({
+      enabled: settings.notificationRemote && Boolean(tv),
+      tvName: tv?.deviceInfo?.modelName || tv?.name || 'LG TV',
+      connected: status.connectionState === 'connected',
+      muted: status.volume?.muted ?? false,
+      volume: status.volume?.volume,
+      mac: tv?.deviceInfo?.wifiMac || tv?.deviceInfo?.wiredMac,
+      host: tv?.host,
+    })
+  }, [savedTVs, settings.notificationRemote, status.activeTV, status.connectionState, status.volume])
 
   useEffect(() => {
     return webosManager.subscribe((next) => {
@@ -323,6 +369,76 @@ export function TVProvider({ children }: { children: React.ReactNode }) {
       'medium',
     )
   }, [sendAction, status.volume?.muted])
+
+  const playingToggleRef = useRef(true)
+
+  useEffect(() => {
+    if (!isNativeApp()) return
+    let unsubKey: (() => void) | undefined
+    let unsubAction: (() => void) | undefined
+    let mounted = true
+
+    void nativeSubscribeHardwareKey((key) => {
+      if (!settings.hardwareVolumeKeys) return
+      if (key === 'VOLUME_UP') volumeUpSafe()
+      else if (key === 'VOLUME_DOWN') volumeDownSafe()
+    }).then((fn) => {
+      if (mounted) unsubKey = fn
+      else fn()
+    })
+
+    void nativeSubscribeRemoteAction((action) => {
+      switch (action) {
+        case 'vol_up':
+          volumeUpSafe()
+          break
+        case 'vol_down':
+          volumeDownSafe()
+          break
+        case 'mute':
+          toggleMuteSafe()
+          break
+        case 'play_pause': {
+          const next = !playingToggleRef.current
+          playingToggleRef.current = next
+          sendAction(next ? 'Play' : 'Pause', () =>
+            next ? webosManager.media.play() : webosManager.media.pause(),
+          )
+          break
+        }
+        case 'power': {
+          if (status.connectionState === 'connected') {
+            sendAction('Power Off', () => webosManager.commands.turnOff(), 'heavy')
+          } else {
+            const tv = savedTVs.find((t) => t.id === status.activeTV?.id) ?? status.activeTV
+            const mac = tv?.deviceInfo?.wifiMac || tv?.deviceInfo?.wiredMac
+            if (mac) {
+              void nativeSendWakeOnLan(mac, tv?.host).catch(() => undefined)
+            }
+          }
+          break
+        }
+      }
+    }).then((fn) => {
+      if (mounted) unsubAction = fn
+      else fn()
+    })
+
+    return () => {
+      mounted = false
+      unsubKey?.()
+      unsubAction?.()
+    }
+  }, [
+    savedTVs,
+    sendAction,
+    settings.hardwareVolumeKeys,
+    status.activeTV,
+    status.connectionState,
+    toggleMuteSafe,
+    volumeDownSafe,
+    volumeUpSafe,
+  ])
 
   const launchShortcut = useCallback(
     (slotId: 'netflix' | 'prime' | 'movies') => {

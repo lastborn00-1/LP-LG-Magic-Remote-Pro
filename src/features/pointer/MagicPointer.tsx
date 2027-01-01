@@ -165,7 +165,7 @@ export function MagicPointer() {
   }
 
   const sendScroll = (dy: number) => {
-    feedbackService.tap('light')
+    feedbackService.tick()
     if (status.connectionState !== 'connected') {
       showBanner('Connect to your LG TV first')
       return
